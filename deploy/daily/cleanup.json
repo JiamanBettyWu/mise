@@ -1,0 +1,4 @@
+[
+  {"name":"old-builds","action":{"type":"Delete"},"condition":{"tagState":"any","olderThan":"86400s"}},
+  {"name":"keep-newest","action":{"type":"Keep"},"mostRecentVersions":{"keepCount":1}}
+]
