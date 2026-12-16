@@ -14,20 +14,20 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 ## Current state
 
-**Shipped 2026-11-05 (latest session):**
+**Shipped 2026-12-16 (latest session):**
 
-- **[#149](https://github.com/JiamanBettyWu/mise/issues/149) → [PR #178](https://github.com/JiamanBettyWu/mise/pull/178)** — `inference_runs` log table; `GET /profile` carries newest run + newest wipe; Profile empty state names the outcome ("No patterns in the latest review (2 retired on Jul 6)"); Actions `::warning::` on a wipe. Migration applied.
-- **[#111](https://github.com/JiamanBettyWu/mise/issues/111) → [PR #175](https://github.com/JiamanBettyWu/mise/pull/175)** — per-gap purchase searches are now a LangGraph `Send` fan-out (`dispatch_gap_searches` → N× `search_one_gap` → `collect_purchases`); each gap search is its own Weave span.
-- **`anthropic` 0.x → 1.x → [PR #176](https://github.com/JiamanBettyWu/mise/pull/176)** — pin lifted to `>=1,<2` (1.17.0); #120's `temperature` rides `claude.sampling_params` → `extra_body`, guarded by a real-signature test.
+- **[PR #180](https://github.com/JiamanBettyWu/mise/pull/180)** — Cloud Scheduler starts daily mail at 07:30 Eastern. Recommendation history and same-day refinement use New York dates.
 
 **Open manual follow-ups:**
 
+- **Dec 17** — confirm one morning email arrives with both feedback buttons and all four refinement links.
+- **After one week** — check Cloud costs excluding trial credits. Review billing before the March 17 trial expiry to avoid an interruption.
 - **Glance at Monday's inference cron log after #178 (#149)** — the `[done]`
   line should read `wrote N, removed M prior`, `select * from inference_runs`
   should show its first row, and the Profile "Learned" empty state (if still
   empty) should name an outcome instead of the bare sentence.
 - **Watch the first Anthropic call on Render after #176** (next trip plan or
-  tomorrow's email). The SDK now verifies TLS via `truststore` (OS store, not
+  web recommendation). The SDK now verifies TLS via `truststore` (OS store, not
   certifi); an Anthropic-only certificate error while OWM/SerpAPI/Supabase
   work is the tell. Green = nothing to do.
 - **Click a refine chip in the next daily email (#144)** — confirm the landing
@@ -62,7 +62,7 @@ live in [AGENTS.md](AGENTS.md), not here.
    trigger to build it (~1.5× decaying over 14 days, spec in
    [#159](https://github.com/JiamanBettyWu/mise/issues/159)). Caveat when
    reading it: every existing item has a real `created_at`, so a recent bulk
-   add would name several items at once and dilute the nudge — the Actions
+   add would name several items at once and dilute the nudge — the Cloud Run
    log shows the block's contents near the candidate-pool line.
 2. **Spot-check the #145/#154 data trail after a refined day** — the flows ran
    live, but glance once at the row: `item_ids` updated + verdict cleared,
@@ -86,7 +86,7 @@ live in [AGENTS.md](AGENTS.md), not here.
    open footwear over the next several days. Lever if too weak/strong: the
    "Learned preferences" bullet in `claude.py`.
 6. **Check the first real-event morning for #64's events path** — the empty-day
-   path is verified live; on a morning with calendar events the Actions log
+   path is verified live; on a morning with calendar events the Cloud Run log
    should show `calendar: N event(s) → modes: …` and the email should carry the
    📅 explanation line.
 7. **The sport-sandal experiment** (decided 2026-06-12): the footwear floor
