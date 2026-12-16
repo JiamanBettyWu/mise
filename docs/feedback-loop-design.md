@@ -79,12 +79,11 @@ encoding `(history_id, verdict, expiry)`, ~15 lines of stdlib `hmac`.
 
 Mechanics that matter:
 
-- `jobs/daily_outfit.py` runs `recommend()` **in-process on the GitHub Actions
-  runner** — it never calls the Render API. So the *job* signs tokens and the
-  *Render backend* verifies them: `FEEDBACK_SECRET` must match in **three
-  places** (repo-root `.env`, Render env, Actions workflow secrets), and the
-  job needs `BACKEND_PUBLIC_URL` to build links. Forgetting one of the three
-  is the classic silent failure.
+- `jobs/daily_outfit.py` runs `recommend()` in the Cloud Run job. The job
+  signs links using `FEEDBACK_SECRET` and builds them with `BACKEND_PUBLIC_URL`.
+  Render verifies the signatures. Keep the signing key identical in the root
+  `.env`, the Cloud Run configuration in Secret Manager, Render and the
+  manual GitHub Actions fallback.
 - `recommend()` must return `outfit_history` row ids (today `log_outfits()`
   returns nothing) — prerequisite shared with the web UI. *(now: done in #39 —
   `log_outfits()` returns the inserted row ids and each outfit carries its

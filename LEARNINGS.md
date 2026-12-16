@@ -147,3 +147,6 @@ I disabled secret version 1 after testing version 2, then the next deploy failed
 
 ### 2026-12 — A green build can still ship an older email
 I built from a stale checkout and dropped all four refinement links. I now check ancestry against remote main before building and render a sample email inside Cloud Run before enabling delivery.
+
+### 2026-12 — The email and the database can disagree about today
+I saw a 10:45 PM New York email dated Dec 15 land in history as Dec 16 because the server used UTC. I now take one America/New_York timestamp at job start and pass its date to `recommend(today=...)`, so the delivery marker, calendar, subject and `recommended_on` agree even across midnight.

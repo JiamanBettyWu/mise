@@ -11,6 +11,14 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-16 — Daily email cutover and date audit
+
+**Why we moved.** Across 14 scheduled runs, Gmail recorded delivery 38–66 seconds after GitHub started the workflow. Moving the cron earlier had stopped compensating for delays of many hours. We chose Cloud Scheduler and Cloud Run for a 07:30 America/New_York trigger, with Render Cron as a fallback if costs exceed expectations. Cloud Build kept Docker off the workstation. We chose a date marker before generation to prevent duplicate mail, accepting manual recovery if a claimed run fails.
+
+**History audit.** We compared every `outfit_history.recommended_on` with the New York date of `created_at`. Ten late email rows and four unnamed-mode rows differed. We corrected all 14, then verified that all 330 dates matched and all other fields were unchanged. See the December entry in [LEARNINGS.md](LEARNINGS.md) on the email and database disagreeing about today.
+
+**Release status.** [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) merged at `88e0588`, followed by `d46c4dd`. Both main checks passed. The skipped test requires live APIs. Cloud Run still uses build `2fcbd4b6-a361-49d1-8230-75df03f90ca7`, which includes the date fix and six-button template. The final review build `0c383767-9452-4fa5-950c-aef77e016e08` succeeded but was not deployed. The earlier image still logs the recipient address on successful delivery.
+
 ## 2026-12-16 (latest — daily email on Cloud Run)
 
 [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) moved scheduling to 07:30 America/New_York after long GitHub scheduling delays. The GitHub workflow is manual only. Cloud Run claims each local date before generation, so check delivery before recovering a failed run. See the [runbook](deploy/daily/README.md).

@@ -53,6 +53,12 @@ live in [AGENTS.md](AGENTS.md), not here.
 
 ---
 
+## Needs attention
+
+- **Cloud Run** — deploy the reviewed image to remove the recipient address from success logs. See [Dec 16 release status](SESSIONS.md) and the [runbook](deploy/daily/README.md). Rebuild from main if the image has expired.
+- **Credentials** — the daily settings, including the calendar feed, now live in Secret Manager too. Include it in the pending rotation above.
+- **Local cleanup** — autostash `2bd4881` contains pre-merge documentation edits. Review before discarding it. Do not reapply it over the merged docs.
+
 ## Next time I sit down, pick one
 
 1. **Watch whether a newly added item actually gets picked (#159).** Add
