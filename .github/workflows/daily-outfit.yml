@@ -1,14 +1,7 @@
 name: Daily outfit email
 
 on:
-  # Nominal 4:20am America/New_York (08:20 UTC during EDT, 3:20am during EST).
-  # GitHub's scheduled runs are best-effort and routinely delayed 1-3h, so we
-  # schedule early to offset that — the email lands ~5:30-7:45am ET. The :20
-  # minute deliberately dodges :00, the platform's most congested (slowest) slot.
-  # One cron line = one run = one email.
-  schedule:
-    - cron: "20 8 * * *"
-  # Allow manual trigger from the Actions tab for testing.
+  # Manual fallback only. Pause Cloud Scheduler before dispatching.
   workflow_dispatch:
 
 jobs:

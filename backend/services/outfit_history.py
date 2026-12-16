@@ -27,6 +27,7 @@ from datetime import date, datetime, timedelta
 from db.supabase import client as supabase
 from observability import op
 from services.categories import category_of
+from services.outfit_time import outfit_today
 
 HISTORY_WINDOW_DAYS = 7
 DAILY_DECAY = 0.85
@@ -88,7 +89,7 @@ def sample_wardrobe(
     if not wardrobe:
         return wardrobe
 
-    today = today or date.today()
+    today = today or outfit_today()
     mode_names = [m["name"] for m in modes] if modes else None
 
     if history_rows is None:
@@ -251,7 +252,7 @@ def recent_combos(
     `rows`/`today` are the offline-eval seam (#118): frozen rows filtered
     purely against an injected anchor date instead of a Supabase query.
     """
-    today = today or date.today()
+    today = today or outfit_today()
     if rows is None:
         cutoff = (today - timedelta(days=days)).isoformat()
         rows = (
@@ -287,7 +288,7 @@ def recent_picks(
     `rows`/`names_by_id` are the offline-eval seam (#118), same contract as
     recent_feedback_outfits.
     """
-    today = today or date.today()
+    today = today or outfit_today()
     if rows is None:
         cutoff = (today - timedelta(days=HISTORY_WINDOW_DAYS)).isoformat()
         rows = (
@@ -354,7 +355,7 @@ def recent_additions(
 
     Returns [{name, days_ago}] newest-first.
     """
-    today = today or date.today()
+    today = today or outfit_today()
     additions: list[dict] = []
     for item in wardrobe:
         added = _added_on(item.get("created_at"))
@@ -474,7 +475,7 @@ def recent_feedback_outfits(
     outfit_history rows plus an id→name map built from the frozen catalog,
     so the eval path touches no Supabase table.
     """
-    today = today or date.today()
+    today = today or outfit_today()
     if rows is None:
         cutoff = today - timedelta(days=HISTORY_WINDOW_DAYS)
         rows = (

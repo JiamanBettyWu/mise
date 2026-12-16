@@ -109,7 +109,7 @@ the dashboard (see AGENTS.md → Deploy surface).
    - Env var `UV_VERSION` = the value in `render.yaml` (pins uv itself).
      The Python interpreter is pinned by `backend/.python-version`, **not** by
      Render's `PYTHON_VERSION` env var — uv doesn't read that one.
-   (There is no Render cron — the recurring jobs run on GitHub Actions; see step 8.)
+   (There is no Render cron — the recurring jobs run on Cloud Run and GitHub Actions; see step 8.)
 3. In the web service env vars, paste:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
@@ -123,8 +123,8 @@ the dashboard (see AGENTS.md → Deploy surface).
    render but every purchase suggestion comes back empty.
    **Don't** put the Gmail vars (`GMAIL_SENDER`, `GMAIL_APP_PASSWORD`,
    `EMAIL_RECIPIENT`) on Render: nothing there sends mail. Only the daily job
-   does, on GitHub Actions (step 8).
-   `FEEDBACK_SECRET` must match the value in GitHub Actions (see step 8).
+   does, on Cloud Run (step 8).
+   `FEEDBACK_SECRET` must match Cloud Run and the GitHub fallback (see step 8).
 5. Note the service URL once the first deploy finishes: `https://<service-name>.onrender.com`.
 6. Test: `curl https://<your-render-url>/health` → should return `{"ok": true, "supabase": true, ...}`.
 
@@ -154,14 +154,14 @@ Render will auto-redeploy.
   means the frontend can't reach the backend — usually `VITE_API_BASE_URL` or
   CORS (step 6).
 
-## 8. Daily email + weekly inference (GitHub Actions)
+## 8. Scheduled jobs
 
-The recurring jobs run on **GitHub Actions**, not Render Cron (Render Cron needs
-a paid plan): the daily email, the weekly preference inference, and a nightly
-orphaned-photo sweep. Add the Actions secrets and test the workflows following
-[docs/daily-email.md](daily-email.md).
+Cloud Scheduler starts the daily email on Cloud Run. Follow the
+[deployment guide](../deploy/daily/README.md) to rebuild after code changes.
+Weekly preference inference and the nightly orphaned-photo sweep still run
+on GitHub Actions. Their credentials are listed in [daily email setup](daily-email.md).
 
 ## Render free-tier note
 Free web services spin down when idle and take a while (tens of seconds) to wake
 on the first request — Render's exact numbers change, so check their docs. That's fine for a personal app — and it doesn't affect the daily email,
-which runs on GitHub Actions, not Render.
+which runs on Cloud Run.

@@ -1,23 +1,16 @@
-"""Daily outfit email — runs once a day from a GitHub Actions cron.
-
-The cron is nominally 7am America/New_York, but GitHub's scheduled runs are
-best-effort and routinely delayed 1-3h, so the email actually lands mid-morning.
-We send unconditionally whenever the job runs; one cron line means one run means
-one email. `TZ` is only used to label the email with the local date.
-"""
+"""Send the daily outfit using one Eastern timestamp for the entire run."""
 
 import logging
 import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 # Make `services`, `db`, etc. importable when run as `python jobs/daily_outfit.py`.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 # Surface the pipeline's INFO diagnostics (candidate pool, #63 candidate
-# rejections) in the Actions log — "why was candidate 1 rejected?" must have
+# rejections) in job logs — "why was candidate 1 rejected?" must have
 # an exact answer there.
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -35,13 +28,12 @@ from services.feedback_token import (  # noqa: E402
     sign_token,
 )
 from services.modes import DAILY_MODES  # noqa: E402
+from services.outfit_time import OUTFIT_TZ as TZ  # noqa: E402
 from services.recommend import recommend  # noqa: E402
 
-TZ = ZoneInfo("America/New_York")
 
-
-def main() -> int:
-    now = datetime.now(TZ)
+def main(*, now: datetime | None = None) -> int:
+    now = now.astimezone(TZ) if now is not None else datetime.now(TZ)
     print(f"[run] generating outfit for {now.isoformat()}")
     # Calendar-driven modes (#64): presence of CALENDAR_ICS_URL is the toggle;
     # unset (or any failure) keeps the full three-mode behavior. The first
@@ -50,7 +42,7 @@ def main() -> int:
         DAILY_MODES, floor=DAILY_MODES[0]["name"], tz=TZ, now=now
     )
     print(f"[run] modes: {', '.join(m['name'] for m in modes)}")
-    result = recommend(travel_mode=False, notes=notes, modes=modes)
+    result = recommend(travel_mode=False, notes=notes, modes=modes, today=now.date())
     weather = result["weather"]
     outfits = result["outfits"]
     _attach_feedback_links(outfits)
@@ -67,7 +59,7 @@ def main() -> int:
         subject=f"Today's outfit · {now.strftime('%a %b %-d')}",
         html=html,
     )
-    print(f"[done] sent {len(outfits)} outfits to {os.environ['EMAIL_RECIPIENT']}")
+    print(f"[done] sent {len(outfits)} outfits")
     return 0
 
 

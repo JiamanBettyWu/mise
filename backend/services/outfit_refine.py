@@ -21,7 +21,6 @@ losing it on a restart costs one re-generate (revisit with multi-user).
 import json
 import logging
 import operator
-from datetime import date
 from typing import Annotated, Literal, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -43,6 +42,7 @@ from services.outfit_history import (
     sample_wardrobe,
     update_outfit_items,
 )
+from services.outfit_time import outfit_today
 from services.recommend import WARDROBE_FIELDS, inventory_view, recommend
 from services.validation import drop_extras, validate_outfit
 from services.weather_gate import gate_extremes
@@ -351,7 +351,7 @@ def _load_row(history_id: str, message: str) -> tuple[dict, str]:
     row = res.data[0]
     # Scope guard (design doc): today's generated outfits only, enforced
     # server-side — hiding the UI on historical rows is not a guard.
-    if row["recommended_on"] != date.today().isoformat():
+    if row["recommended_on"] != outfit_today().isoformat():
         raise RefineError("refinement is only available for today's outfits", 409)
     if not row.get("item_ids"):
         raise RefineError("nothing to refine — this outfit is empty", 409)

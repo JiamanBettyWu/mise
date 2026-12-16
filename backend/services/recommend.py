@@ -20,6 +20,7 @@ from services.outfit_history import (
     recent_picks,
     sample_wardrobe,
 )
+from services.outfit_time import outfit_today
 from services.weather import get_today
 from services.weather_gate import gate_extremes
 
@@ -124,7 +125,7 @@ def recommend(
     # Profile home location is the weather fallback; env vars are the last resort.
     stage = on_stage or (lambda s: None)
     stage("weather")
-    today = today or date.today()
+    today = today or outfit_today()
     if weather is None:
         if lat is None or lon is None:
             home = _get_home_coords()

@@ -135,10 +135,8 @@ README's figure.
   settings that Render does *not* read — see AGENTS.md → Deploy surface.
 - **Frontend** → Vercel (auto-deploy from `main`, root = `frontend/`; config in
   [frontend/vercel.json](frontend/vercel.json)).
-- **Daily outfit email** → **GitHub Actions** cron
-  ([.github/workflows/daily-outfit.yml](.github/workflows/daily-outfit.yml)) —
-  *not* Render Cron, which needs a paid plan; the same automation most people
-  only use for tests makes a fine free scheduler. See [docs/daily-email.md](docs/daily-email.md).
+- **Daily outfit email** → Cloud Scheduler starts a Cloud Run job at
+  7:30 AM Eastern. See [deployment and recovery](deploy/daily/README.md).
 - **Weekly preference inference** → GitHub Actions cron
   ([.github/workflows/infer-preferences.yml](.github/workflows/infer-preferences.yml)).
 - **Nightly orphaned-photo sweep** → GitHub Actions cron

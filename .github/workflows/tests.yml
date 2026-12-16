@@ -32,11 +32,15 @@ jobs:
 
       - name: Check backend formatting
         working-directory: backend
-        run: uv run black --check . ../jobs
+        run: uv run black --check . ../jobs ../deploy/daily
 
       - name: Check backend import sorting
         working-directory: backend
-        run: uv run isort --check . ../jobs
+        run: uv run isort --check . ../jobs ../deploy/daily
+
+      - name: Check daily deployment scripts
+        run: |
+          for script in deploy/daily/*.sh; do bash -n "$script"; done
 
       # Offline suite only — no secrets, no network, free. The RUN_E2E=1
       # live-pipeline test self-skips when the flag is absent.
