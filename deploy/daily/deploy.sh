@@ -12,3 +12,8 @@ gcloud run jobs deploy mise-daily --region=us-east1 --project="$GCP_PROJECT" \
   --tasks=1 --max-retries=0 --task-timeout=300s --cpu=1 --memory=1Gi \
   --args=check --quiet
 gcloud run jobs execute mise-daily --project="$GCP_PROJECT" --region=us-east1 --wait
+
+# Keep the previous production image protected until the new check succeeds.
+image="us-east1-docker.pkg.dev/${GCP_PROJECT}/mise-daily/outfit"
+gcloud artifacts docker tags add "$image:$1" "$image:production" \
+  --project="$GCP_PROJECT" --quiet

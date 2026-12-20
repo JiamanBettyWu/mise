@@ -48,8 +48,9 @@ after claiming, automatic retries cannot send a duplicate. Check Gmail and
 outfit history before any manual resend. An operator can remove that day's
 marker if no message was sent. The runtime cannot delete markers.
 
-Artifact Registry uses cleanup.json to retain the latest image and delete older
-ones after a day. Rebuild from source if an old image has expired.
+Artifact Registry keeps the newest build and the image tagged production.
+The deploy script moves that tag after a successful check. Verify the tag
+before enabling delivery. Other images expire after a day. Rebuild from source if an old image has expired.
 
 ## One manual delivery
 
