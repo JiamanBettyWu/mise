@@ -14,13 +14,13 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 ## Current state
 
-**Shipped 2026-12-16 (latest session):**
+**Shipped 2026-12-20 (latest session)**
 
-- **[PR #180](https://github.com/JiamanBettyWu/mise/pull/180)** — Cloud Scheduler starts daily mail at 07:30 Eastern. Recommendation history and same-day refinement use New York dates.
+- [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the production image. The reviewed daily build passed the no-send check and Scheduler is enabled.
 
 **Open manual follow-ups:**
 
-- **Dec 17** — confirm one morning email arrives with both feedback buttons and all four refinement links.
+- **Dec 21** — confirm one morning email arrives with both feedback buttons and all four refinement links.
 - **After one week** — check Cloud costs excluding trial credits. Review billing before the March 17 trial expiry to avoid an interruption.
 - **Glance at Monday's inference cron log after #178 (#149)** — the `[done]`
   line should read `wrote N, removed M prior`, `select * from inference_runs`
@@ -55,7 +55,6 @@ live in [AGENTS.md](AGENTS.md), not here.
 
 ## Needs attention
 
-- **Cloud Run** — deploy the reviewed image to remove the recipient address from success logs. See [Dec 16 release status](SESSIONS.md) and the [runbook](deploy/daily/README.md). Rebuild from main if the image has expired.
 - **Credentials** — the daily settings, including the calendar feed, now live in Secret Manager too. Include it in the pending rotation above.
 - **Local cleanup** — autostash `2bd4881` contains pre-merge documentation edits. Review before discarding it. Do not reapply it over the merged docs.
 
@@ -107,6 +106,8 @@ live in [AGENTS.md](AGENTS.md), not here.
 9. **[#4](https://github.com/JiamanBettyWu/mise/issues/4)** — tune trip
    planner prompts after a real trip (best done *after* actually using the
    planner for Oaxaca).
+
+Deferred for later — [#181](https://github.com/JiamanBettyWu/mise/issues/181) automates daily releases, rollback and version checks.
 
 Other tracked-but-not-urgent: [#1](https://github.com/JiamanBettyWu/mise/issues/1)
 (catalog by categories), [#136](https://github.com/JiamanBettyWu/mise/issues/136) (cross-family

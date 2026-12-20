@@ -11,6 +11,12 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-20 — Restored daily email scheduling
+
+Cloud Scheduler triggered Dec 18–20 but the deployed image was missing. Cleanup kept only the newest build, which had never been deployed. We deployed the reviewed Dec 16 build, verified the preview and connections without sending, then restored send mode and the 07:30 Eastern schedule. Confirm delivery Dec 21.
+
+[PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the production tag and moves it after a successful check. Independent review prompted documentation of tag permissions and recovery. Automated releases and rollback remain in #181. Betty will use inbox delivery as the signal.
+
 ## 2026-12-16 — Daily email cutover and date audit
 
 **Why we moved.** Across 14 scheduled runs, Gmail recorded delivery 38–66 seconds after GitHub started the workflow. Moving the cron earlier had stopped compensating for delays of many hours. We chose Cloud Scheduler and Cloud Run for a 07:30 America/New_York trigger, with Render Cron as a fallback if costs exceed expectations. Cloud Build kept Docker off the workstation. We chose a date marker before generation to prevent duplicate mail, accepting manual recovery if a claimed run fails.
@@ -396,7 +402,8 @@ Two redesign follow-ups shipped back-to-back.
 A compressed index of what shipped, grouped by session (newest first). Full
 narrative for each is in the dated entries above.
 
-- **2026-12-16 (latest)** — [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) moved daily email to Cloud Run and aligned recommendation dates with Eastern time.
+- **2026-12-20** — [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the deployed daily image from cleanup.
+- **2026-12-16** — [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) moved daily email to Cloud Run and aligned recommendation dates with Eastern time.
 - **2026-11-05:** [#149](https://github.com/JiamanBettyWu/mise/issues/149) (`inference_runs` log table — one row per completed weekly run with explicit `outcome` + verdict/written/removed counts, written before the heartbeat; `GET /profile` carries newest run + newest wipe; Profile empty state names the outcome ("No patterns in the latest review (2 retired on Jul 6)"), dates in UTC; Actions `::warning::` for the wipe case; review caught TZ-dependent tests, the one-week wipe visibility, "this week" vs a stale heartbeat, and a loading-state false diagnosis → [PR #178](https://github.com/JiamanBettyWu/mise/pull/178)).
 - **2026-11-05 (later):** `anthropic` 0.x → 1.x (the #165-deferred upgrade; `>=1,<2` → 1.17.0 on `httpx2`/`truststore`; #120's `temperature` now via `claude.sampling_params` → `extra_body`, with a test that binds the real kwargs against the installed SDK signature; `langchain-anthropic` floor 1.7.0 → [PR #176](https://github.com/JiamanBettyWu/mise/pull/176)).
 - **2026-11-05:** [#111](https://github.com/JiamanBettyWu/mise/issues/111) (trip planner's per-gap purchase searches converted from the #107 in-node thread pool to a LangGraph `Send` dynamic fan-out — `dispatch_gap_searches` → N× `search_one_gap` → `collect_purchases` with an `operator.add` reducer carrying `(gap_index, suggestion)` tuples for order reassembly; per-gap Weave spans, best-effort contract and SSE ordering preserved → [PR #175](https://github.com/JiamanBettyWu/mise/pull/175)).
