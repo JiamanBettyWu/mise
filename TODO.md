@@ -55,6 +55,8 @@ live in [AGENTS.md](AGENTS.md), not here.
 
 ## Needs attention
 
+- **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
+- **Journal link** — the Issues link in the `SESSIONS.md` header still points to `wardrobe-ai`. Confirm switching it to `mise`.
 - **Credentials** — the daily settings, including the calendar feed, now live in Secret Manager too. Include it in the pending rotation above.
 - **Local cleanup** — autostash `2bd4881` contains pre-merge documentation edits. Review before discarding it. Do not reapply it over the merged docs.
 
