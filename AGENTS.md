@@ -146,8 +146,25 @@ Things that bite if you don't know them (full rationale in D8 of [docs/feedback-
   is the source of truth and usually suffices.
 - **Frontend design system is documented in [DESIGN.md](DESIGN.md).** Read it before any UI change. Update the principles, vocabulary, or decisions log in the same commit as the visual change — not in a follow-up.
 - **Two complementary files, kept lean:** [`TODO.md`](TODO.md) is the concise *forward-looking* "what's next" (current-state pointer + the "Next time I sit down" list + scratch/larger plans). [`SESSIONS.md`](SESSIONS.md) is the *backward-looking* journal — one dated entry per working session plus the closed-PR ledger. **GitHub Issues and the Projects board are the source of truth** for tracked work; these two files are just pointers.
-- **After each merged PR:** (1) **append** a new dated entry at the top of `SESSIONS.md` (narrative of what shipped + PR link) and add the issue to its closed-PR ledger; (2) **refresh** `TODO.md` — update the "Current state" pointer and the "Next time I sit down" list, and remove any line that referenced the now-shipped work as still pending. **Keep the long narrative in SESSIONS.md, not TODO.md** — TODO.md stays short. The "Current state" pointer is **bullets, not prose** — Betty reads it visually. Two labelled groups, one short bullet per item, nothing longer than ~3 lines: *Shipped &lt;date&gt;* (latest session's issue → PR, one line each) and *Open manual follow-ups* (things needing a human hand). Then link to SESSIONS.md. **Durable environment facts do NOT go in TODO.md** — a fact that stays true belongs in this file, near whatever it qualifies; TODO.md is only for things that will stop being true. Putting one in both places is how they drift apart. Narrative belongs in SESSIONS.md; **do not collapse these bullets back into a paragraph.**
-- **When you hit a non-obvious gotcha while debugging, append a 2-line entry to [LEARNINGS.md](LEARNINGS.md).** Informal, first-person, chronological. The file is intentionally unpolished — frictionlessness > documentation quality. Three years of accumulated entries is the real portfolio material.
+- Update affected technical documentation in the same PR as the code change.
+  Keep durable environment facts in this file alongside the relevant guidance.
 - **Branch per issue**, named `feat/issue-N-...` or `fix/...`. PRs close issues with `Closes #N`.
 - This is a solo repo; on PRs **skip the "Approve" step** (GitHub blocks self-approval) — use the green Merge button directly.
 - Labels in use: `enhancement`, `bug`, `tech-debt`, `prompt-tuning`, `langgraph`.
+
+### Session handoff
+
+- Suggest `$baton:handoff` before ending a substantive session. Wait for Betty
+  to explicitly invoke it before updating `TODO.md`, `SESSIONS.md`, or
+  `LEARNINGS.md`. Merging a PR does not trigger a handoff.
+- During handoff, follow the Baton skill and preserve these project conventions.
+  Add one dated entry at the top of `SESSIONS.md` covering the whole session.
+  Link each merged PR and record it with its associated issue, if any, in the
+  closed-PR ledger.
+- Refresh “Current state” and “Next time I sit down” in `TODO.md`. Remove
+  completed work from pending lists. Keep “Current state” in two bullet groups,
+  **Shipped &lt;date&gt;** (one issue → PR per bullet) and **Open manual follow-ups**.
+  Limit each bullet to about three lines and link to `SESSIONS.md` for detail.
+- Propose non-obvious lessons before writing handoff files. Only append
+  confirmed entries to `LEARNINGS.md`, in chronological order, using two
+  informal first-person lines per entry.
