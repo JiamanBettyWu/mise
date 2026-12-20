@@ -150,3 +150,6 @@ I built from a stale checkout and dropped all four refinement links. I now check
 
 ### 2026-12 — The email and the database can disagree about today
 I saw a 10:45 PM New York email dated Dec 15 land in history as Dec 16 because the server used UTC. I now take one America/New_York timestamp at job start and pass its date to `recommend(today=...)`, so the delivery marker, calendar, subject and `recommended_on` agree even across midnight.
+
+### 2026-12 — Cloud Run Jobs need the deployed image to stay available
+I kept only the newest build and lost three mornings when a newer, undeployed build displaced the live image. I now protect the production tag and move it after the no-send check passes.
