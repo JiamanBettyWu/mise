@@ -17,7 +17,8 @@ Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler enabled.
 - Give `mise-daily` Secret Accessor on `mise-daily-config` and Object Creator on
   the private bucket named `PROJECT_ID-daily-PROJECT_NUMBER`.
 - Give `mise-scheduler` Run Invoker on the deployed job. The deployer must be
-  allowed to use the respective service accounts.
+  allowed to use the respective service accounts and to create and update
+  Artifact Registry tags. The repository must allow mutable tags.
 
 ## Rebuild from the repository root
 
@@ -31,6 +32,10 @@ Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler enabled.
    `bash deploy/daily/deploy.sh BUILD_ID SECRET_VERSION`. This leaves the job
    in check mode. It verifies reads and Gmail login without sending or running
    generation. Review Cloud Run execution logs. Never print secret values.
+   If tagging fails, the job stays in check mode. Keep Scheduler paused,
+   fix tag permissions or immutability, and rerun step 3. Before enabling
+   delivery, verify that the build ID and `production` tag share a digest
+   with `gcloud artifacts docker images list us-east1-docker.pkg.dev/$GCP_PROJECT/mise-daily/outfit --include-tags`.
 4. For initial setup only, `bash deploy/daily/schedule.sh` creates the paused
    trigger. The scheduler account needs roles/run.invoker on this job.
 5. Verify no GitHub daily run is pending and disable that workflow before
@@ -49,8 +54,8 @@ outfit history before any manual resend. An operator can remove that day's
 marker if no message was sent. The runtime cannot delete markers.
 
 Artifact Registry keeps the newest build and the image tagged production.
-The deploy script moves that tag after a successful check. Verify the tag
-before enabling delivery. Other images expire after a day. Rebuild from source if an old image has expired.
+The deploy script moves that tag after a successful check. Other images become
+eligible for deletion after a day. Rebuild expired images from source.
 
 ## One manual delivery
 
