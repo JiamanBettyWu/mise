@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -61,13 +61,33 @@ class Target:
         return f"{REGION}-docker.pkg.dev/{self.project}/mise-daily/outfit"
 
 
-def run(*args, ok=(0,), **options):
+def run(*args, ok=(0,), timeout=None):
     """Run a command quietly. Its output appears only if it fails."""
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, **options)
-    if result.returncode not in ok:
-        detail = (result.stderr or result.stdout).strip()[-2000:]
-        raise ReleaseError(f"{' '.join(args[:4])} failed: {detail}")
-    return result
+    # Its own session, so Ctrl-C reaches this script and not the command. Then
+    # nothing but this function decides when a command is cut short.
+    process = subprocess.Popen(
+        args,
+        cwd=ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    name = " ".join(args[:4])
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException as error:
+        # The whole group: gcloud is a shell script that starts Python.
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        if isinstance(error, subprocess.TimeoutExpired):
+            raise ReleaseError(f"{name} gave no answer in {timeout}s") from error
+        raise
+    if process.returncode not in ok:
+        detail = (stderr or stdout).strip()[-2000:]
+        raise ReleaseError(f"{name} failed: {detail}")
+    return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 
 # --- git ---------------------------------------------------------------------
@@ -134,10 +154,9 @@ def skip_reason(deployed, sha):
 # --- Google Cloud ------------------------------------------------------------
 
 
-def gcloud(target, *args):
-    # Its own session, or Ctrl-C would also reach the gcloud doing a rollback.
+def gcloud(target, *args, timeout=180):
     command = ("gcloud", *args, f"--project={target.project}", "--quiet")
-    return run(*command, start_new_session=True).stdout
+    return run(*command, timeout=timeout).stdout
 
 
 def gcloud_json(target, *args):
@@ -177,23 +196,30 @@ def add_tag(target, digest, tag):
 
 def set_tag(target, digest, tag):
     """Move a tag. gcloud deletes the old one first, so put it back on failure."""
-    holder = digest_for(registry(target), tag)
+    holder = None
+    # If the lookup fails, still try the move: a rollback may depend on it.
+    with suppress(ReleaseError):
+        holder = digest_for(registry(target), tag)
     if holder == digest:
         return
     try:
         add_tag(target, digest, tag)
+        return
     except ReleaseError as error:
-        if holder is None:
-            raise
-        try:
-            if digest_for(registry(target), tag) is None:
-                add_tag(target, holder, tag)
-        except ReleaseError as lost:
-            raise ReleaseError(
-                f"{error} The {tag} tag may now be missing, which leaves {holder} "
-                f"unprotected from cleanup. Tag it by hand. {lost}"
-            ) from error
-        raise
+        failure = error
+    try:
+        now = digest_for(registry(target), tag)
+        if now == digest:
+            return  # It worked, and only the answer got lost.
+        if now is None and holder:
+            add_tag(target, holder, tag)
+    except ReleaseError as error:
+        raise ReleaseError(
+            f"{failure} The {tag} tag may now be missing, which leaves "
+            f"{holder or 'its image'} unprotected from cleanup. Check it by hand. "
+            f"{error}"
+        ) from failure
+    raise failure
 
 
 def describe_job(target):
@@ -277,15 +303,25 @@ def image_problems(target, digest, sha, settings):
 
 
 @contextmanager
-def uninterrupted():
-    """Ignore stop signals, so a second Ctrl-C can't cut a rollback short."""
-    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in signals}
+def signals_held():
+    """Collect stop signals so they can be acted on between steps, not mid-step."""
+    held = []
+
+    def hold(number, _frame):
+        held.append(signal.Signals(number).name)
+
+    numbers = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = {number: signal.signal(number, hold) for number in numbers}
     try:
-        yield
+        yield held
     finally:
         for number, handler in handlers.items():
             signal.signal(number, handler)
+
+
+def stop_if_asked(held):
+    if held:
+        raise ReleaseError(f"stopped by {held[0]}")
 
 
 def attempt(check, *args):
@@ -373,6 +409,7 @@ def check_candidate(target, digest, version):
             target,
             *("run", "jobs", "execute", target.candidate),
             *(f"--region={REGION}", "--wait"),
+            timeout=600,  # Longer than the 300s the check itself may take.
         )
     except ReleaseError as error:
         raise ReleaseError(
@@ -398,30 +435,37 @@ def check_candidate(target, digest, version):
 
 
 def switch(target, digest, sha, old_digest, old_sha, settings):
-    """Point production at `digest`, verify, and undo everything on any failure."""
+    """Point production at `digest`, verify, and undo everything on any failure.
+
+    Ctrl-C, a closed terminal or a cancelled CI run takes effect after the current
+    step, and never during a rollback.
+    """
     # Finishing an interrupted release: the live image is already the new one, so
     # it is no backup, and production-previous must keep the one it has.
     backup = old_digest if old_digest != digest else None
-    older_backup = digest_for(registry(target), target.previous_tag)
-    if backup:
+    with signals_held() as held:
+        older_backup = digest_for(registry(target), target.previous_tag)
         try:
-            with uninterrupted():
+            if backup:
                 set_tag(target, backup, target.previous_tag)
+            stop_if_asked(held)
         except ReleaseError as error:
+            warnings = restore_older_backup(target, older_backup)
             raise ReleaseError(
-                "Could not protect the old image. The job and the "
-                f"{target.tag} tag are unchanged. {error}"
+                f"Stopped before switching. The job and the {target.tag} tag are "
+                f"unchanged. {' '.join([str(error), *warnings])}"
             ) from error
-    try:
-        set_image(target, digest)
-        set_tag(target, digest, target.tag)
-        problems = image_problems(target, digest, sha, settings)
-        problems += delivery_problems(target, describe_job(target))
-        if problems:
-            raise ReleaseError("; ".join(problems))
-    # BaseException so an interruption between the two updates also rolls back.
-    except BaseException as error:
-        with uninterrupted():
+        try:
+            set_image(target, digest)
+            stop_if_asked(held)
+            set_tag(target, digest, target.tag)
+            stop_if_asked(held)
+            problems = image_problems(target, digest, sha, settings)
+            problems += delivery_problems(target, describe_job(target))
+            if problems:
+                raise ReleaseError("; ".join(problems))
+            stop_if_asked(held)
+        except Exception as error:
             reason = str(error) or type(error).__name__
             if not backup:
                 message = (
@@ -430,9 +474,19 @@ def switch(target, digest, sha, old_digest, old_sha, settings):
                     "finish."
                 )
             else:
+                # Printing fails if the terminal is gone. Roll back regardless.
+                notice = "Release failed. Rolling back, Ctrl-C has no effect until done"
+                attempt(lambda: print(notice, file=sys.stderr, flush=True))
                 result = roll_back(target, backup, old_sha, settings, older_backup)
                 message = f"{result} The release failed because: {reason}"
-        raise ReleaseError(message) from error
+            raise ReleaseError(message) from error
+
+
+def restore_older_backup(target, older_backup):
+    """Give production-previous back to the image that had it before the release."""
+    if not older_backup:
+        return []
+    return attempt(set_tag, target, older_backup, target.previous_tag)
 
 
 def roll_back(target, backup, old_sha, settings, older_backup):
@@ -448,9 +502,7 @@ def roll_back(target, backup, old_sha, settings, older_backup):
             f"{production_state(target)}"
         )
     # Neither of these undoes the rollback, so report them apart from its result.
-    warnings = []
-    if older_backup:
-        warnings += attempt(set_tag, target, older_backup, target.previous_tag)
+    warnings = restore_older_backup(target, older_backup)
     if blocked := attempt(lambda: delivery_problems(target, describe_job(target))):
         warnings.append(f"Email may still not be sent: {'; '.join(blocked)}.")
     return " ".join([f"Rolled back to {backup} and verified it.", *warnings])
@@ -539,10 +591,6 @@ def verify(target):
     print(f"Deployed commit: {commit_for(images, digest) or 'not recorded'}")
 
 
-def interrupt(*_):
-    raise KeyboardInterrupt
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["plan", "verify", "release", "build"])
@@ -561,9 +609,6 @@ def main(argv=None):
     target = Target(project, args.job, args.tag)
     try:
         if args.command == "release":
-            # A closed terminal or cancelled CI run should roll back like Ctrl-C.
-            signal.signal(signal.SIGHUP, interrupt)
-            signal.signal(signal.SIGTERM, interrupt)
             release(target, args.commit, args.force)
         elif args.command == "build":
             build_only(target, args.commit)

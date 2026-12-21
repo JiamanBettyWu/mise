@@ -10,6 +10,8 @@ import json
 import os
 import signal
 import subprocess
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,7 +28,9 @@ def rel(monkeypatch):
     path = Path(__file__).resolve().parents[2] / "deploy/daily"
     monkeypatch.syspath_prepend(str(path))
     module = importlib.import_module("release")
-    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        module, "time", SimpleNamespace(sleep=lambda _: None, monotonic=time.monotonic)
+    )
     monkeypatch.setattr(module, "in_send_window", lambda now=None: False)
     return module
 
@@ -87,7 +91,7 @@ class FakeCloud:
     def called(self, prefix):
         return [call for call in self.calls if call.startswith(prefix)]
 
-    def gcloud(self, target, *args):
+    def gcloud(self, target, *args, timeout=None):
         command = " ".join(args)
         self.calls.append(command)
         for prefix, hook in self.hooks.items():
@@ -145,7 +149,7 @@ def cloud(rel, monkeypatch):
     monkeypatch.setattr(rel, "resolve_commit", lambda ref=None: NEW_SHA)
     monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: None)
 
-    def fake_run(*args, ok=(0,)):
+    def fake_run(*args, ok=(0,), timeout=None):
         # Stand in for `git archive` and `tar` with the two files build() reads.
         if args[0] == "tar":
             source = Path(args[-1])
@@ -251,13 +255,12 @@ def test_failure_after_the_tag_moved_restores_image_and_tag(rel, cloud):
     assert_rolled_back(cloud)
 
 
-@pytest.mark.parametrize("error", ["ReleaseError", "KeyboardInterrupt"])
-def test_interrupted_switch_rolls_back(rel, cloud, monkeypatch, error):
+def test_failure_between_image_and_tag_rolls_back(rel, cloud, monkeypatch):
     real = rel.set_tag
 
     def broken(target, digest, tag):
         if digest == NEW:
-            raise {"ReleaseError": rel.ReleaseError}.get(error, KeyboardInterrupt)()
+            raise rel.ReleaseError("denied")
         real(target, digest, tag)
 
     monkeypatch.setattr(rel, "set_tag", broken)
@@ -300,30 +303,101 @@ def test_failed_rollback_says_so(rel, cloud, monkeypatch):
     assert cloud.production == OLD  # the tag is restored even though the image wasn't
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
-def test_second_signal_does_not_stop_the_rollback(rel, cloud, monkeypatch, number):
-    previous = signal.signal(number, rel.interrupt)
-    try:
-        # Every update of the live job, forward and back, gets a stop signal.
-        cloud.hooks["run jobs update"] = lambda: os.kill(os.getpid(), number)
-        with pytest.raises(rel.ReleaseError, match="Rolled back.*KeyboardInterrupt"):
-            rel.release(cloud.target)
-        assert len(cloud.called("run jobs update")) == 2
-        assert signal.getsignal(number) is rel.interrupt
-    finally:
-        signal.signal(number, previous)
+STOP_SIGNALS = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+
+
+@pytest.mark.parametrize("number", STOP_SIGNALS)
+@pytest.mark.parametrize(
+    "step", ["run jobs update", "artifacts docker tags add", "scheduler jobs describe"]
+)
+def test_stop_signal_never_leads_to_a_release(rel, cloud, number, step):
+    """Every matching command gets a signal, including those of the rollback."""
+    cloud.images["sha256:older"] = ["production-previous"]
+    handler = signal.getsignal(number)
+
+    def kill():
+        # Outside the switch the default applies, which would end pytest.
+        if signal.getsignal(number) is not handler:
+            os.kill(os.getpid(), number)
+
+    cloud.hooks[step] = kill
+    with pytest.raises(rel.ReleaseError, match=f"stopped by {number.name}"):
+        rel.release(cloud.target)
     assert_rolled_back(cloud)
+    assert cloud.images["sha256:older"] == ["production-previous"]
+    assert signal.getsignal(number) is handler
+    # Stopped at the backup tag, so the live job was never touched.
+    if step == "artifacts docker tags add":
+        assert not cloud.called("run jobs update")
 
 
-def test_gcloud_is_out_of_reach_of_terminal_signals(rel, monkeypatch):
+def test_rollback_survives_a_closed_terminal(rel, cloud, monkeypatch):
+    cloud.hooks["run jobs update"] = fail("network")
+
+    class Closed:
+        def write(self, _):
+            raise OSError("terminal is gone")
+
+        flush = write
+
+    monkeypatch.setattr(rel.sys, "stderr", Closed())
+    with pytest.raises(rel.ReleaseError, match="^Rolled back"):
+        rel.release(cloud.target)
+
+
+def test_hung_command_times_out_with_its_children(rel, tmp_path):
+    late = tmp_path / "late"
+    # Like gcloud, a shell script whose child does the work.
+    script = f"(sleep 1; touch {late}) & wait"
+    started = time.monotonic()
+    with pytest.raises(rel.ReleaseError, match="no answer in 0.2s"):
+        rel.run("sh", "-c", script, timeout=0.2)
+    assert time.monotonic() - started < 0.9
+    time.sleep(1.2)
+    assert not late.exists()
+
+
+def test_every_gcloud_call_has_a_timeout(rel, monkeypatch):
     seen = {}
     monkeypatch.setattr(
-        rel.subprocess,
-        "run",
-        lambda args, **kw: seen.update(kw) or SimpleNamespace(returncode=0, stdout=""),
+        rel, "run", lambda *a, **kw: seen.update(kw) or SimpleNamespace(stdout="")
     )
     rel.gcloud(rel.Target("proj"), "info")
-    assert seen["start_new_session"] is True
+    assert seen["timeout"] > 0
+
+
+def test_commands_do_not_share_the_terminal_session(rel):
+    code = "import os; print(os.getsid(0))"
+    assert int(rel.run(sys.executable, "-c", code).stdout) != os.getsid(0)
+
+
+def test_tag_move_that_worked_but_reported_an_error(rel, cloud, monkeypatch):
+    real = rel.add_tag
+
+    def lost_answer(*args):
+        real(*args)
+        raise rel.ReleaseError("connection dropped")
+
+    monkeypatch.setattr(rel, "add_tag", lost_answer)
+    assert rel.release(cloud.target) == "released"
+    assert "production-previous" in cloud.images[OLD]
+
+
+def test_production_tag_is_restored_when_listing_fails(rel, cloud, monkeypatch):
+    real, failures = rel.registry, []
+
+    def flaky(target):
+        # The check after the switch fails, then the rollback's first lookup.
+        if cloud.production == NEW and len(failures) < 2:
+            failures.append(1)
+            raise rel.ReleaseError("temporary")
+        return real(target)
+
+    monkeypatch.setattr(rel, "registry", flaky)
+    with pytest.raises(rel.ReleaseError, match="^Rolled back.*temporary"):
+        rel.release(cloud.target)
+    assert len(failures) == 2
+    assert_rolled_back(cloud)
 
 
 def test_rollback_gives_the_older_backup_its_tag_back(rel, cloud):
@@ -340,7 +414,7 @@ def test_rollback_gives_the_older_backup_its_tag_back(rel, cloud):
 def test_failed_backup_tag_is_put_back(rel, cloud):
     cloud.images["sha256:older"] = ["production-previous"]
     cloud.failed_tag_creates = 1
-    with pytest.raises(rel.ReleaseError, match="Could not protect") as error:
+    with pytest.raises(rel.ReleaseError, match="Stopped before switching") as error:
         rel.release(cloud.target)
     assert "missing" not in str(error.value)
     assert cloud.images["sha256:older"] == ["production-previous"]
