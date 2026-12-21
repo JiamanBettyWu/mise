@@ -1,0 +1,11 @@
+backend/.python-version
+backend/db/*.py
+backend/observability.py
+backend/pyproject.toml
+backend/schemas.py
+backend/services/*.py
+backend/uv.lock
+deploy/daily/Dockerfile
+deploy/daily/build.yaml
+jobs/cloud_daily.py
+jobs/daily_outfit.py

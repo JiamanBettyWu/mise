@@ -1,0 +1,392 @@
+"""Offline tests for the daily email release tool.
+
+FakeCloud keeps the state gcloud would (job, tags, scheduler), so tests assert
+on what production ends up as rather than on the commands issued.
+"""
+
+import copy
+import importlib
+import json
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+OLD, NEW = "sha256:old", "sha256:new"
+OLD_SHA, NEW_SHA = "a" * 40, "b" * 40
+LIVE, CANDIDATE = "mise-daily", "mise-daily-candidate"
+
+
+@pytest.fixture
+def rel(monkeypatch):
+    path = Path(__file__).resolve().parents[2] / "deploy/daily"
+    monkeypatch.syspath_prepend(str(path))
+    module = importlib.import_module("release")
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    monkeypatch.setattr(module, "in_send_window", lambda now=None: False)
+    return module
+
+
+class FakeCloud:
+    def __init__(self, rel):
+        self.rel = rel
+        self.target = rel.Target("proj")
+        self.images = {OLD: ["build-0", f"git-{OLD_SHA}", "production"]}
+        self.spec = {
+            "containers": [
+                {
+                    "args": ["send"],
+                    "env": [{"name": "DAILY_MARKERS_BUCKET", "value": "bucket"}],
+                    "image": f"{self.target.image}:build-0",
+                    "volumeMounts": [{"mountPath": "/secrets/daily", "name": "v2"}],
+                }
+            ],
+            # The live job really does carry a stale, unmounted volume.
+            "volumes": [
+                {"name": "v1", "secret": self._secret("1")},
+                {"name": "v2", "secret": self._secret("2")},
+            ],
+        }
+        self.scheduler = {
+            "state": "ENABLED",
+            "schedule": "30 7 * * *",
+            "timeZone": "America/New_York",
+        }
+        self.build_status = "SUCCESS"
+        self.calls = []
+        self.hooks = {}  # command prefix -> function run before the command
+
+    @staticmethod
+    def _secret(version):
+        return {"secretName": "mise-daily-config", "items": [{"key": version}]}
+
+    @property
+    def live(self):
+        return self.rel.live_digest(self.spec, self.images)
+
+    @property
+    def production(self):
+        return self.rel.digest_for(self.images, "production")
+
+    def called(self, prefix):
+        return [call for call in self.calls if call.startswith(prefix)]
+
+    def gcloud(self, target, *args):
+        command = " ".join(args)
+        self.calls.append(command)
+        for prefix, hook in self.hooks.items():
+            if command.startswith(prefix):
+                hook()
+        flags = dict(
+            a[2:].split("=", 1) for a in args if a.startswith("--") and "=" in a
+        )
+        if command.startswith("artifacts docker images list"):
+            return json.dumps(
+                [{"version": d, "tags": tags} for d, tags in self.images.items()]
+            )
+        if command.startswith("artifacts docker tags add"):
+            digest, tag = args[4].split("@")[1], args[5].rsplit(":", 1)[1]
+            for tags in self.images.values():
+                if tag in tags:
+                    tags.remove(tag)
+            self.images[digest].append(tag)
+        elif command.startswith("run jobs describe"):
+            spec = copy.deepcopy(self.spec)
+            return json.dumps(
+                {"spec": {"template": {"spec": {"template": {"spec": spec}}}}}
+            )
+        elif command.startswith("run jobs update"):
+            assert args[3] == LIVE
+            self.spec["containers"][0]["image"] = flags["image"]
+        elif command.startswith("scheduler jobs describe"):
+            return json.dumps(self.scheduler)
+        elif command.startswith("builds submit"):
+            return json.dumps({"id": "build-1"})
+        elif command.startswith("builds describe"):
+            if self.build_status == "SUCCESS":
+                self.images[NEW] = ["build-1", f"git-{NEW_SHA}"]
+            return json.dumps({"status": self.build_status})
+        elif not command.startswith(("run jobs deploy", "run jobs execute")):
+            raise AssertionError(f"Unexpected gcloud command: {command}")
+        return ""
+
+
+@pytest.fixture
+def cloud(rel, monkeypatch):
+    cloud = FakeCloud(rel)
+    monkeypatch.setattr(rel, "gcloud", cloud.gcloud)
+    monkeypatch.setattr(rel, "resolve_commit", lambda ref: NEW_SHA)
+    monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: None)
+
+    def fake_run(*args, ok=(0,)):
+        # Stand in for `git archive` and `tar` with the two files build() reads.
+        if args[0] == "tar":
+            source = Path(args[-1])
+            (source / "deploy/daily").mkdir(parents=True)
+            (source / "deploy/daily/Dockerfile").touch()
+            (source / "backend").mkdir()
+            (source / "backend/.python-version").write_text("3.11\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(rel, "run", fake_run)
+    return cloud
+
+
+def fail(message="boom"):
+    def hook():
+        raise importlib.import_module("release").ReleaseError(message)
+
+    return hook
+
+
+def assert_rolled_back(cloud):
+    assert cloud.live == cloud.production == OLD
+    assert cloud.spec["containers"][0]["args"] == ["send"]
+
+
+# --- the release -------------------------------------------------------------
+
+
+def test_release_switches_after_the_candidate_passes(rel, cloud):
+    settings = rel.without_image(cloud.spec)
+    assert rel.release(cloud.target) == "released"
+    assert cloud.live == cloud.production == NEW
+    assert "production-previous" in cloud.images[OLD]
+    assert rel.without_image(cloud.spec) == settings
+    # Pinned by digest, so moving a tag later can't change what the job runs.
+    assert cloud.spec["containers"][0]["image"].endswith(f"@{NEW}")
+    order = [
+        next(i for i, call in enumerate(cloud.calls) if call.startswith(prefix))
+        for prefix in ("run jobs deploy", "run jobs execute", "run jobs update")
+    ]
+    assert order == sorted(order)
+
+
+def test_candidate_uses_live_config_and_cannot_send_or_claim(rel, cloud):
+    rel.release(cloud.target)
+    (deploy,) = cloud.called("run jobs deploy")
+    assert f" {CANDIDATE} " in deploy
+    assert "--args=check" in deploy
+    assert "mise-daily-config:2" in deploy
+    assert "DAILY_MARKERS_BUCKET" not in deploy
+    (execute,) = cloud.called("run jobs execute")
+    assert f" {CANDIDATE} " in execute
+
+
+@pytest.mark.parametrize("step", ["run jobs deploy", "run jobs execute"])
+def test_failed_candidate_never_touches_production(rel, cloud, step):
+    cloud.hooks[step] = fail()
+    before = copy.deepcopy(cloud.spec)
+    with pytest.raises(rel.ReleaseError):
+        rel.release(cloud.target)
+    assert cloud.spec == before
+    assert cloud.production == OLD
+    assert not cloud.called("run jobs update")
+
+
+def test_failed_build_never_reaches_the_candidate(rel, cloud):
+    cloud.build_status = "FAILURE"
+    with pytest.raises(rel.ReleaseError, match="Production is unchanged"):
+        rel.release(cloud.target)
+    assert not cloud.called("run jobs")[1:]  # only the initial describe
+    assert_rolled_back(cloud)
+
+
+def test_retry_reuses_the_image_already_built(rel, cloud):
+    cloud.images[NEW] = ["build-1", f"git-{NEW_SHA}"]
+    assert rel.release(cloud.target) == "released"
+    assert not cloud.called("builds submit")
+
+
+# --- rollback ----------------------------------------------------------------
+
+
+def test_mismatch_after_switching_rolls_back(rel, cloud, monkeypatch):
+    """The production tag does not end up on the new image."""
+    real = rel.set_tag
+
+    def ignore_new(target, digest, tag):
+        if digest != NEW:
+            real(target, digest, tag)
+
+    monkeypatch.setattr(rel, "set_tag", ignore_new)
+    with pytest.raises(rel.ReleaseError, match="Rolled back.*production tag"):
+        rel.release(cloud.target)
+    assert_rolled_back(cloud)
+
+
+def test_failure_after_the_tag_moved_restores_image_and_tag(rel, cloud):
+    cloud.hooks["scheduler jobs describe"] = lambda: cloud.scheduler.update(
+        state="PAUSED" if cloud.live == NEW else "ENABLED"
+    )
+    with pytest.raises(rel.ReleaseError, match="Rolled back.*Scheduler is PAUSED"):
+        rel.release(cloud.target)
+    assert_rolled_back(cloud)
+
+
+@pytest.mark.parametrize("error", ["ReleaseError", "KeyboardInterrupt"])
+def test_interrupted_switch_rolls_back(rel, cloud, monkeypatch, error):
+    real = rel.set_tag
+
+    def broken(target, digest, tag):
+        if digest == NEW:
+            raise {"ReleaseError": rel.ReleaseError}.get(error, KeyboardInterrupt)()
+        real(target, digest, tag)
+
+    monkeypatch.setattr(rel, "set_tag", broken)
+    with pytest.raises(rel.ReleaseError, match="Rolled back"):
+        rel.release(cloud.target)
+    assert_rolled_back(cloud)
+
+
+def test_failed_rollback_says_so(rel, cloud, monkeypatch):
+    real = rel.set_image
+
+    def only_forward(target, digest):
+        if digest == OLD:
+            raise rel.ReleaseError("permission denied")
+        real(target, digest)
+
+    monkeypatch.setattr(rel, "set_image", only_forward)
+    cloud.hooks["scheduler jobs describe"] = lambda: cloud.scheduler.update(
+        state="PAUSED" if cloud.live == NEW else "ENABLED"
+    )
+    with pytest.raises(rel.ReleaseError, match="ROLLBACK INCOMPLETE.*permission"):
+        rel.release(cloud.target)
+
+
+def test_missing_live_image_can_still_be_replaced(rel, cloud):
+    """Dec 18-20: registry cleanup had deleted the image production ran."""
+    cloud.images.clear()
+    assert rel.release(cloud.target) == "released"
+    assert cloud.live == cloud.production == NEW
+
+
+# --- when not to release -----------------------------------------------------
+
+
+@pytest.mark.parametrize("broken", ["check mode", "paused", "wrong time"])
+def test_unhealthy_production_stops_the_release(rel, cloud, broken):
+    if broken == "check mode":
+        cloud.spec["containers"][0]["args"] = ["check"]
+    elif broken == "paused":
+        cloud.scheduler["state"] = "PAUSED"
+    else:
+        cloud.scheduler["timeZone"] = "Etc/UTC"
+    with pytest.raises(rel.ReleaseError, match="nothing was changed"):
+        rel.release(cloud.target)
+    assert not cloud.called("builds submit")
+
+
+def test_concurrent_change_is_left_alone(rel, cloud):
+    def someone_else():
+        cloud.spec["containers"][0]["args"] = ["check"]
+
+    cloud.hooks["run jobs execute"] = someone_else
+    with pytest.raises(rel.ReleaseError, match="changed during this release"):
+        rel.release(cloud.target)
+    assert not cloud.called("run jobs update")
+
+
+@pytest.mark.parametrize("opens", ["before", "during"])
+def test_no_switch_in_the_send_window(rel, cloud, monkeypatch, opens):
+    answers = iter([True] if opens == "before" else [False, True])
+    monkeypatch.setattr(rel, "in_send_window", lambda: next(answers))
+    assert rel.release(cloud.target) == "deferred"
+    assert not cloud.called("run jobs update")
+    assert bool(cloud.called("builds submit")) == (opens == "during")
+
+
+@pytest.mark.parametrize(
+    "hour,minute,expected", [(6, 59, False), (7, 0, True), (8, 59, True), (9, 0, False)]
+)
+def test_send_window_hours(hour, minute, expected, monkeypatch):
+    path = Path(__file__).resolve().parents[2] / "deploy/daily"
+    monkeypatch.syspath_prepend(str(path))
+    release = importlib.import_module("release")
+    assert release.in_send_window(datetime(2026, 12, 21, hour, minute)) is expected
+
+
+def test_skip_needs_force(rel, cloud, monkeypatch):
+    monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: "older")
+    assert rel.release(cloud.target) == "skipped"
+    assert rel.release(cloud.target, force=True) == "released"
+
+
+# --- commit rules, against a real repository ---------------------------------
+
+
+@pytest.fixture
+def repo(rel, tmp_path, monkeypatch):
+    """A clone whose main has a daily change, then a docs-only change."""
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    origin.mkdir()
+
+    def git(*args, cwd=origin):
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.org")
+        return subprocess.run(
+            ["git", *identity, *args],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def commit(path, text):
+        file = origin / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        git("add", ".")
+        git("commit", "-qm", text)
+        return git("rev-parse", "HEAD")
+
+    git("init", "-q", "-b", "main")
+    listed = rel.inputs()
+    commit("deploy/daily/inputs.txt", "\n".join(listed))
+    shas = SimpleNamespace(
+        first=commit("backend/services/recommend.py", "one"),
+        prompt=commit("backend/services/recommend.py", "two"),
+        docs=commit("deploy/daily/README.md", "docs"),
+    )
+    git("switch", "-qc", "feature")
+    shas.unmerged = commit("backend/services/recommend.py", "three")
+    git("switch", "-q", "main")
+    git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    monkeypatch.setattr(rel, "ROOT", clone)
+    return shas
+
+
+def test_skip_rules(rel, repo):
+    assert rel.skip_reason(None, repo.docs) is None
+    assert rel.skip_reason("f" * 40, repo.docs) is None  # commit not in this clone
+    assert rel.skip_reason(repo.first, repo.docs) is None
+    assert rel.skip_reason(repo.docs, repo.docs) == "already deployed"
+    assert "older" in rel.skip_reason(repo.docs, repo.first)
+    assert "no daily inputs" in rel.skip_reason(repo.prompt, repo.docs)
+
+
+def test_only_main_can_be_released(rel, repo):
+    assert rel.resolve_commit("HEAD") == repo.docs
+    with pytest.raises(rel.ReleaseError, match="not on origin/main"):
+        rel.resolve_commit("origin/feature")
+
+
+# --- inputs list -------------------------------------------------------------
+
+
+def test_inputs_cover_everything_the_image_copies(rel):
+    """A module missing from the list would be absent from the image."""
+    tracked = rel.git("ls-files", "--", *rel.inputs()).stdout.split()
+    for pattern in rel.inputs():
+        assert rel.git("ls-files", "--", pattern).stdout, f"{pattern} matches nothing"
+    needed = rel.git("ls-files", "backend/services", "backend/db").stdout.split()
+    assert {path for path in needed if path.endswith(".py")} <= set(tracked)
+    assert not [path for path in tracked if path.endswith((".md", ".sql"))]
+
+
+def test_rehearsal_cannot_borrow_a_production_name(rel, monkeypatch):
+    monkeypatch.setenv("GCP_PROJECT", "proj")
+    with pytest.raises(SystemExit, match="rehearsal"):
+        rel.main(["release", "--job", "mise-daily-rehearsal"])
