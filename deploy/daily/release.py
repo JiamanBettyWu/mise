@@ -3,6 +3,9 @@
     python deploy/daily/release.py plan      # what would happen, read-only
     python deploy/daily/release.py verify    # is the live job healthy, read-only
     python deploy/daily/release.py release   # do it
+    python deploy/daily/release.py build     # only build, for setting up the job
+
+Commands use the latest commit on GitHub's main unless given --commit.
 
 The live job is only ever changed by swapping its image, so it stays in send
 mode throughout. Candidates are checked in a separate job. Standard library
@@ -13,6 +16,7 @@ import argparse
 import copy
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -75,8 +79,15 @@ def git(*args, ok=(0,)):
 INPUTS = "deploy/daily/inputs.txt"
 
 
-def inputs():
-    return (ROOT / INPUTS).read_text().split()
+def inputs(sha):
+    """The packaging list as committed at `sha`, never the working copy."""
+    shown = git("show", f"{sha}:{INPUTS}", ok=(0, 128))
+    if shown.returncode:
+        raise ReleaseError(
+            f"{sha[:7]} predates {INPUTS}, so this tool can't build it. "
+            "Nothing was changed."
+        )
+    return shown.stdout.split()
 
 
 def is_ancestor(older, newer):
@@ -84,10 +95,11 @@ def is_ancestor(older, newer):
     return result.returncode == 0
 
 
-def resolve_commit(ref):
-    """Full SHA of a commit that is on main. Unmerged code is never released."""
+def resolve_commit(ref=None):
+    """Full SHA of `ref`, or of the latest main on GitHub, not the local copy."""
     git("fetch", "--quiet", "origin", "main")
-    sha = git("rev-parse", "--verify", f"{ref}^{{commit}}").stdout.strip()
+    sha = git("rev-parse", "--verify", f"{ref or 'FETCH_HEAD'}^{{commit}}")
+    sha = sha.stdout.strip()
     if not is_ancestor(sha, "FETCH_HEAD"):
         raise ReleaseError(f"{sha[:7]} is not on origin/main. Nothing was changed.")
     return sha
@@ -99,13 +111,21 @@ def skip_reason(deployed, sha):
         return None  # No recorded commit to compare with, so release.
     if deployed == sha:
         return "already deployed"
-    # rc 0 = this clone has the commit. It won't after a rewritten branch.
     if git("cat-file", "-e", f"{deployed}^{{commit}}", ok=(0, 1, 128)).returncode:
-        return None
+        raise ReleaseError(
+            f"This clone lacks the deployed commit {deployed[:7]}, so it can't tell "
+            "which is newer. Fetch the full history. Nothing was changed."
+        )
     if is_ancestor(sha, deployed):
         return f"older than the deployed {deployed[:7]}"
+    if not is_ancestor(deployed, sha):
+        # The tip of a merged branch is on main but can lack main's other work.
+        raise ReleaseError(
+            f"{sha[:7]} lacks changes in the deployed {deployed[:7]}. Release the "
+            "latest main instead. Nothing was changed."
+        )
     # The list itself counts: adding a file to it changes what gets packaged.
-    paths = (INPUTS, *inputs())
+    paths = (INPUTS, *inputs(sha))
     diff = git("diff", "--quiet", deployed, sha, "--", *paths, ok=(0, 1))
     return None if diff.returncode else f"no daily inputs changed since {deployed[:7]}"
 
@@ -217,10 +237,10 @@ def delivery_problems(target, spec):
     return problems
 
 
-def release_problems(target, digest, sha, settings):
-    """Compare production with what a release or rollback meant to leave behind."""
+def image_problems(target, digest, sha, settings):
+    """Compare the job and tags with what a switch or rollback meant to leave."""
     spec, images = describe_job(target), registry(target)
-    problems = delivery_problems(target, spec)
+    problems = []
     if live_digest(spec, images) != digest:
         problems.append(f"{target.job} does not run {digest}")
     if digest_for(images, target.tag) != digest:
@@ -230,6 +250,24 @@ def release_problems(target, digest, sha, settings):
     if without_image(spec) != settings:
         problems.append(f"{target.job} settings other than the image changed")
     return problems
+
+
+def attempt(check, *args):
+    """Run a check while handling a failure, turning its own error into a problem."""
+    try:
+        return check(*args) or []
+    except Exception as error:
+        return [str(error)]
+
+
+def production_state(target):
+    """One sentence on what is live, for error messages."""
+    try:
+        image = container(describe_job(target))["image"].rsplit("/", 1)[1]
+        tagged = digest_for(registry(target), target.tag)
+    except Exception as error:
+        return f"Could not read what production runs: {error}"
+    return f"{target.job} runs {image} and the {target.tag} tag points to {tagged}."
 
 
 def in_send_window(now=None):
@@ -246,7 +284,7 @@ def build(target, sha):
         return existing
     with tempfile.TemporaryDirectory() as stage:
         archive = Path(stage, "source.tar")
-        git("archive", "-o", str(archive), sha, "--", *inputs())
+        git("archive", "-o", str(archive), sha, "--", *inputs(sha))
         source = Path(stage, "source")
         source.mkdir()
         run("tar", "-xf", str(archive), "-C", str(source))
@@ -256,7 +294,7 @@ def build(target, sha):
         submitted = gcloud_json(
             target,
             *("builds", "submit", str(source), "--async", f"--region={REGION}"),
-            f"--config={ROOT / 'deploy/daily/build.yaml'}",
+            f"--config={source / 'deploy/daily/build.yaml'}",
             f"--service-account=projects/{target.project}/serviceAccounts/{account}",
             f"--substitutions=_PYTHON_VERSION={python},_GIT_SHA={sha}",
         )
@@ -304,51 +342,92 @@ def check_candidate(target, digest, version):
         raise ReleaseError(
             f"Candidate check failed. Production is unchanged. {error}"
         ) from error
+    # An overlapping release could have put its own image in the candidate job.
+    runs = gcloud_json(
+        target,
+        *("run", "jobs", "executions", "list"),
+        *(f"--job={target.candidate}", f"--region={REGION}"),
+    )
+    latest = max(runs, key=lambda run: run["metadata"]["creationTimestamp"])
+    checked = container(latest["spec"]["template"]["spec"])["image"]
+    passed = any(
+        condition["type"] == "Completed" and condition["status"] == "True"
+        for condition in latest["status"]["conditions"]
+    )
+    if not (passed and checked.endswith(f"@{digest}")):
+        raise ReleaseError(
+            f"The last candidate check was not a pass of {digest}. Another release "
+            "may be running. Production is unchanged."
+        )
 
 
 def switch(target, digest, sha, old_digest, old_sha, settings):
     """Point production at `digest`, verify, and undo everything on any failure."""
-    if old_digest:
-        set_tag(target, old_digest, target.previous_tag)
+    # Finishing an interrupted release: the live image is already the new one, so
+    # it is no backup, and production-previous must keep the one it has.
+    backup = old_digest if old_digest != digest else None
+    if backup:
+        try:
+            set_tag(target, backup, target.previous_tag)
+        except ReleaseError as error:
+            raise ReleaseError(
+                f"Could not protect the old image. Production is unchanged. {error}"
+            ) from error
     try:
         set_image(target, digest)
         set_tag(target, digest, target.tag)
-        if problems := release_problems(target, digest, sha, settings):
+        problems = image_problems(target, digest, sha, settings)
+        problems += delivery_problems(target, describe_job(target))
+        if problems:
             raise ReleaseError("; ".join(problems))
-    # BaseException so Ctrl-C between the two updates also rolls back.
+    # BaseException so an interruption between the two updates also rolls back.
     except BaseException as error:
         reason = str(error) or type(error).__name__
-        if not old_digest:
+        if not backup:
             raise ReleaseError(
-                f"Release failed and there is no previous image to restore: {reason}"
+                f"Release failed with no other image to restore: {reason}. "
+                f"{production_state(target)} Once fixed, run release again to finish."
             ) from error
-        try:
-            set_image(target, old_digest)
-            set_tag(target, old_digest, target.tag)
-            problems = release_problems(target, old_digest, old_sha, settings)
-        except Exception as rollback_error:
-            problems = [str(rollback_error)]
+        # Try both even if one fails, then judge by what production really is.
+        failures = attempt(set_image, target, backup)
+        failures += attempt(set_tag, target, backup, target.tag)
+        problems = attempt(image_problems, target, backup, old_sha, settings)
         if problems:
             raise ReleaseError(
-                f"ROLLBACK INCOMPLETE, fix by hand: {'; '.join(problems)}. "
-                f"The release failed because: {reason}"
+                f"ROLLBACK INCOMPLETE, fix by hand: {'; '.join(problems + failures)}. "
+                f"{production_state(target)} The release failed because: {reason}"
             ) from error
+        # A rollback can't fix these, so report them apart from its own result.
+        blocked = attempt(lambda: delivery_problems(target, describe_job(target)))
+        warning = f" Email may still not be sent: {'; '.join(blocked)}." * bool(blocked)
         raise ReleaseError(
-            f"Rolled back to {old_digest} and verified it. "
+            f"Rolled back to {backup} and verified it.{warning} "
             f"The release failed because: {reason}"
         ) from error
 
 
-def release(target, ref="HEAD", force=False):
+def next_step(target, sha, live, images):
+    """The commit to release and, if it needs no release, why."""
+    deployed = commit_for(images, live)
+    reason = skip_reason(deployed, sha)
+    if reason and digest_for(images, target.tag) != live:
+        print(
+            f"The {target.tag} tag is not on the live image. Finishing {deployed[:7]}"
+        )
+        return deployed, None
+    return sha, reason
+
+
+def release(target, ref=None, force=False):
     """Returns "released", "skipped" or "deferred". Raises ReleaseError on failure."""
     sha = resolve_commit(ref)
     spec, images = describe_job(target), registry(target)
     old_digest = live_digest(spec, images)
-    old_sha = commit_for(images, old_digest)
-    reason = skip_reason(old_sha, sha)
-    if reason and not force:
-        print(f"Skipping {sha[:7]}: {reason}")
-        return "skipped"
+    if not force:
+        sha, reason = next_step(target, sha, old_digest, images)
+        if reason:
+            print(f"Skipping {sha[:7]}: {reason}")
+            return "skipped"
     # A paused or check-mode job was left that way by someone. Don't build on it.
     if problems := delivery_problems(target, spec):
         raise ReleaseError(
@@ -370,17 +449,28 @@ def release(target, ref="HEAD", force=False):
         raise ReleaseError(
             "The live job changed during this release. Left it as it is now."
         )
+    if problems := delivery_problems(target, spec):
+        raise ReleaseError(
+            f"Production is unchanged. During the release: {'; '.join(problems)}"
+        )
+    old_sha = commit_for(images, old_digest)
     switch(target, digest, sha, old_digest, old_sha, without_image(spec))
     print(f"Released {sha[:7]} as {digest}")
     return "released"
 
 
-def plan(target, ref="HEAD"):
+def build_only(target, ref=None):
+    """Build without needing a live job, for first setup or a broken job."""
+    sha = resolve_commit(ref)
+    print(f"Built {build(target, sha)}\nImage tag: git-{sha}")
+
+
+def plan(target, ref=None):
     sha = resolve_commit(ref)
     images = registry(target)
-    deployed = commit_for(images, live_digest(describe_job(target), images))
-    reason = skip_reason(deployed, sha)
-    print(f"Deployed commit: {deployed or 'not recorded'}")
+    live = live_digest(describe_job(target), images)
+    print(f"Deployed commit: {commit_for(images, live) or 'not recorded'}")
+    sha, reason = next_step(target, sha, live, images)
     print(f"Would skip {sha[:7]}: {reason}" if reason else f"Would release {sha[:7]}")
 
 
@@ -399,10 +489,14 @@ def verify(target):
     print(f"Deployed commit: {commit_for(images, digest) or 'not recorded'}")
 
 
+def interrupt(*_):
+    raise KeyboardInterrupt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=["plan", "verify", "release"])
-    parser.add_argument("--commit", default="HEAD", help="commit on main")
+    parser.add_argument("command", choices=["plan", "verify", "release", "build"])
+    parser.add_argument("--commit", help="commit on main, by default its latest")
     parser.add_argument(
         "--force", action="store_true", help="release even if older or unchanged"
     )
@@ -417,7 +511,12 @@ def main(argv=None):
     target = Target(project, args.job, args.tag)
     try:
         if args.command == "release":
+            # A closed terminal or cancelled CI run should roll back like Ctrl-C.
+            signal.signal(signal.SIGHUP, interrupt)
+            signal.signal(signal.SIGTERM, interrupt)
             release(target, args.commit, args.force)
+        elif args.command == "build":
+            build_only(target, args.commit)
         elif args.command == "plan":
             plan(target, args.commit)
         else:

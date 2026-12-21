@@ -22,11 +22,12 @@ Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler enabled.
 
 ## Release a code change
 
-`release.py` only releases commits that are on main. Run it from the repository
-root. `plan` and `verify` are read-only.
+`release.py` releases the latest main on GitHub, whatever is checked out locally.
+`--commit` picks another commit on main. Run it from the repository root.
+`plan` and `verify` are read-only.
 
 ```sh
-python3 deploy/daily/release.py plan      # would this commit be released, and why
+python3 deploy/daily/release.py plan      # would main be released, and why
 python3 deploy/daily/release.py release   # build, check, switch, verify
 python3 deploy/daily/release.py verify    # is the live job healthy
 ```
@@ -34,16 +35,21 @@ python3 deploy/daily/release.py verify    # is the live job healthy
 A release goes through these steps:
 
 1. Skip if nothing in [inputs.txt](inputs.txt) changed since the deployed commit,
-   or if the commit is older. `inputs.txt` is also the list of files packaged into
+   or if the commit is older. Refuse a commit that lacks changes already deployed,
+   such as the tip of an old merged branch. `inputs.txt` is also the list of files packaged into
    the image, so add new daily files there.
 2. Build the commit with Cloud Build. The image gets a build ID tag and a
    `git-<sha>` tag, which ties commit, build and digest together.
 3. Run check mode in a separate `mise-daily-candidate` job, using the config
    version the live job uses. It has no marker bucket, so it cannot claim a date.
+   Confirm that the check ran this image and not one from an overlapping release.
 4. Tag the old image `production-previous`, then change only the image on
    `mise-daily`. The job stays in send mode.
 5. Verify the digest, commit, `production` tag, job settings and schedule.
    On any failure, restore the old image and tag, and verify them.
+
+If a release dies partway, run `release` again. It finishes a switch that moved the
+image but not the tag.
 
 Releases are deferred from 07:00 to 08:59 Eastern and refused if the job is
 paused or in check mode. The candidate check does not generate an outfit, so it
@@ -57,15 +63,17 @@ cannot catch a bad prompt.
    It publishes only the daily settings from the root .env. Record the version.
    Keep the feedback signing key in sync with Render. Disable obsolete versions
    after testing and check the six-version free allowance.
-2. Pause the scheduler. Run
+2. If there is no image yet, or the job is broken and needs a code fix, run
+   `python3 deploy/daily/release.py build`. It needs no live job and prints the image tag.
+3. Pause the scheduler. Run
    `bash deploy/daily/deploy.sh IMAGE_TAG SECRET_VERSION`, where `IMAGE_TAG` is a
    build ID or `git-<sha>` tag. It verifies reads and Gmail login without sending
    or running generation. Review Cloud Run execution logs. Never print secret values.
    If tagging fails, the job stays in check mode. Keep Scheduler paused,
    fix tag permissions or immutability, and rerun this step.
-3. For initial setup only, `bash deploy/daily/schedule.sh` creates the paused
+4. For initial setup only, `bash deploy/daily/schedule.sh` creates the paused
    trigger. The scheduler account needs roles/run.invoker on this job.
-4. Verify no GitHub daily run is pending and disable that workflow before
+5. Verify no GitHub daily run is pending and disable that workflow before
    enabling delivery. Run `gcloud run jobs update mise-daily --args=send --region=us-east1 --project="$GCP_PROJECT"`
    and `gcloud scheduler jobs resume mise-daily --location=us-east1 --project="$GCP_PROJECT"`
    if paused. Then run `release.py verify`. Check the first morning in Cloud Run
@@ -76,7 +84,8 @@ cannot catch a bad prompt.
 **A bad release that passed its checks**, such as a poor prompt: revert the commit
 on main and release that. To go back sooner, run
 `python3 deploy/daily/release.py release --commit GOOD_SHA --force`. It rebuilds the
-image if cleanup has deleted it. The next release from main replaces it.
+image if cleanup has deleted it. The next release from main replaces it. For commits
+from before `inputs.txt` existed, use the `production-previous` commands below.
 
 **`ROLLBACK INCOMPLETE`**: the message lists what is wrong. Point the job at the
 `production-previous` image, move the `production` tag to it, then run `verify`.

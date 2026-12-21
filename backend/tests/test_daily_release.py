@@ -56,11 +56,22 @@ class FakeCloud:
         }
         self.build_status = "SUCCESS"
         self.calls = []
+        self.candidate_image = None
+        self.executions = []
         self.hooks = {}  # command prefix -> function run before the command
 
     @staticmethod
     def _secret(version):
         return {"secretName": "mise-daily-config", "items": [{"key": version}]}
+
+    def execution(self, image, status="True"):
+        return {
+            "metadata": {
+                "creationTimestamp": f"2026-12-21T10:0{len(self.executions)}Z"
+            },
+            "spec": {"template": {"spec": {"containers": [{"image": image}]}}},
+            "status": {"conditions": [{"type": "Completed", "status": status}]},
+        }
 
     @property
     def live(self):
@@ -102,13 +113,20 @@ class FakeCloud:
             self.spec["containers"][0]["image"] = flags["image"]
         elif command.startswith("scheduler jobs describe"):
             return json.dumps(self.scheduler)
+        elif command.startswith("run jobs deploy"):
+            self.candidate_image = flags["image"]
+        elif command.startswith("run jobs executions list"):
+            # gcloud does not return these in date order.
+            return json.dumps(self.executions)
+        elif command.startswith("run jobs execute"):
+            self.executions.insert(0, self.execution(self.candidate_image))
         elif command.startswith("builds submit"):
             return json.dumps({"id": "build-1"})
         elif command.startswith("builds describe"):
             if self.build_status == "SUCCESS":
                 self.images[NEW] = ["build-1", f"git-{NEW_SHA}"]
             return json.dumps({"status": self.build_status})
-        elif not command.startswith(("run jobs deploy", "run jobs execute")):
+        else:
             raise AssertionError(f"Unexpected gcloud command: {command}")
         return ""
 
@@ -117,7 +135,7 @@ class FakeCloud:
 def cloud(rel, monkeypatch):
     cloud = FakeCloud(rel)
     monkeypatch.setattr(rel, "gcloud", cloud.gcloud)
-    monkeypatch.setattr(rel, "resolve_commit", lambda ref: NEW_SHA)
+    monkeypatch.setattr(rel, "resolve_commit", lambda ref=None: NEW_SHA)
     monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: None)
 
     def fake_run(*args, ok=(0,)):
@@ -171,11 +189,11 @@ def test_candidate_uses_live_config_and_cannot_send_or_claim(rel, cloud):
     assert "--args=check" in deploy
     assert "mise-daily-config:2" in deploy
     assert "DAILY_MARKERS_BUCKET" not in deploy
-    (execute,) = cloud.called("run jobs execute")
+    (execute,) = cloud.called("run jobs execute ")
     assert f" {CANDIDATE} " in execute
 
 
-@pytest.mark.parametrize("step", ["run jobs deploy", "run jobs execute"])
+@pytest.mark.parametrize("step", ["run jobs deploy", "run jobs execute "])
 def test_failed_candidate_never_touches_production(rel, cloud, step):
     cloud.hooks[step] = fail()
     before = copy.deepcopy(cloud.spec)
@@ -241,6 +259,22 @@ def test_interrupted_switch_rolls_back(rel, cloud, monkeypatch, error):
     assert_rolled_back(cloud)
 
 
+def test_pause_during_the_switch_is_not_a_failed_rollback(rel, cloud):
+    cloud.hooks["run jobs update"] = lambda: cloud.scheduler.update(state="PAUSED")
+    with pytest.raises(rel.ReleaseError) as error:
+        rel.release(cloud.target)
+    assert str(error.value).startswith("Rolled back")
+    assert "Email may still not be sent: Scheduler is PAUSED" in str(error.value)
+    assert_rolled_back(cloud)
+
+
+def test_switch_that_never_happened_is_not_a_failed_rollback(rel, cloud):
+    cloud.hooks["run jobs update"] = fail("network")
+    with pytest.raises(rel.ReleaseError, match="^Rolled back.*network"):
+        rel.release(cloud.target)
+    assert_rolled_back(cloud)
+
+
 def test_failed_rollback_says_so(rel, cloud, monkeypatch):
     real = rel.set_image
 
@@ -253,8 +287,37 @@ def test_failed_rollback_says_so(rel, cloud, monkeypatch):
     cloud.hooks["scheduler jobs describe"] = lambda: cloud.scheduler.update(
         state="PAUSED" if cloud.live == NEW else "ENABLED"
     )
-    with pytest.raises(rel.ReleaseError, match="ROLLBACK INCOMPLETE.*permission"):
+    with pytest.raises(rel.ReleaseError, match="ROLLBACK INCOMPLETE.*permission") as e:
         rel.release(cloud.target)
+    assert f"runs outfit@{NEW} and the production tag points to {OLD}" in str(e.value)
+    assert cloud.production == OLD  # the tag is restored even though the image wasn't
+
+
+def test_failure_without_a_backup_says_what_is_live(rel, cloud):
+    cloud.images.clear()
+    cloud.hooks["artifacts docker tags add"] = fail("tag denied")
+    with pytest.raises(rel.ReleaseError, match="tag denied") as e:
+        rel.release(cloud.target)
+    assert f"runs outfit@{NEW} and the production tag points to None" in str(e.value)
+
+
+def test_rerun_finishes_an_interrupted_switch(rel, cloud, monkeypatch):
+    """The process died after moving the image but before moving the tag."""
+    monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: "already deployed")
+    cloud.images[OLD].append("production-previous")
+    cloud.images[NEW] = ["build-1", f"git-{NEW_SHA}"]
+    cloud.spec["containers"][0]["image"] = f"{cloud.target.image}@{NEW}"
+    assert rel.release(cloud.target) == "released"
+    assert cloud.live == cloud.production == NEW
+    assert "production-previous" in cloud.images[OLD]
+    assert rel.release(cloud.target) == "skipped"
+
+
+def test_forcing_the_live_commit_keeps_the_backup(rel, cloud, monkeypatch):
+    monkeypatch.setattr(rel, "resolve_commit", lambda ref=None: OLD_SHA)
+    cloud.images["sha256:older"] = ["production-previous"]
+    assert rel.release(cloud.target, force=True) == "released"
+    assert cloud.images["sha256:older"] == ["production-previous"]
 
 
 def test_missing_live_image_can_still_be_replaced(rel, cloud):
@@ -284,10 +347,34 @@ def test_concurrent_change_is_left_alone(rel, cloud):
     def someone_else():
         cloud.spec["containers"][0]["args"] = ["check"]
 
-    cloud.hooks["run jobs execute"] = someone_else
+    cloud.hooks["run jobs execute "] = someone_else
     with pytest.raises(rel.ReleaseError, match="changed during this release"):
         rel.release(cloud.target)
     assert not cloud.called("run jobs update")
+
+
+def test_pause_during_the_check_stops_before_switching(rel, cloud):
+    cloud.hooks["run jobs execute "] = lambda: cloud.scheduler.update(state="PAUSED")
+    with pytest.raises(rel.ReleaseError, match="Production is unchanged.*PAUSED"):
+        rel.release(cloud.target)
+    assert not cloud.called("run jobs update")
+
+
+@pytest.mark.parametrize("image,status", [("img@sha256:other", "True"), (NEW, "False")])
+def test_check_must_have_run_this_image(rel, cloud, image, status):
+    """An overlapping release swapped the shared candidate job's image."""
+    cloud.hooks["run jobs executions list"] = lambda: cloud.executions.append(
+        cloud.execution(image if "@" in image else f"img@{image}", status)
+    )
+    with pytest.raises(rel.ReleaseError, match="Another release may be running"):
+        rel.release(cloud.target)
+    assert not cloud.called("run jobs update")
+
+
+def test_build_works_without_a_live_job(rel, cloud, capsys):
+    cloud.hooks["run jobs"] = fail("no such job")
+    rel.build_only(cloud.target)
+    assert f"git-{NEW_SHA}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("opens", ["before", "during"])
@@ -343,7 +430,7 @@ def repo(rel, tmp_path, monkeypatch):
         return git("rev-parse", "HEAD")
 
     git("init", "-q", "-b", "main")
-    listed = rel.inputs()
+    listed = (rel.ROOT / rel.INPUTS).read_text().split()
     commit("deploy/daily/inputs.txt", "\n".join(listed))
     shas = SimpleNamespace(
         first=commit("backend/services/recommend.py", "one"),
@@ -351,7 +438,7 @@ def repo(rel, tmp_path, monkeypatch):
         docs=commit("deploy/daily/README.md", "docs"),
     )
     shas.listed = commit("deploy/daily/inputs.txt", "\n".join([*listed, "extra.py"]))
-    git("switch", "-qc", "feature")
+    git("switch", "-qc", "feature", shas.docs)  # diverges from main
     shas.unmerged = commit("backend/services/recommend.py", "three")
     git("switch", "-q", "main")
     git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
@@ -361,7 +448,6 @@ def repo(rel, tmp_path, monkeypatch):
 
 def test_skip_rules(rel, repo):
     assert rel.skip_reason(None, repo.docs) is None
-    assert rel.skip_reason("f" * 40, repo.docs) is None  # commit not in this clone
     assert rel.skip_reason(repo.first, repo.docs) is None
     assert rel.skip_reason(repo.docs, repo.docs) == "already deployed"
     assert "older" in rel.skip_reason(repo.docs, repo.first)
@@ -369,8 +455,32 @@ def test_skip_rules(rel, repo):
     assert rel.skip_reason(repo.docs, repo.listed) is None  # packaging list changed
 
 
+def test_commit_must_contain_the_deployed_one(rel, repo):
+    rel.git("fetch", "-q", "origin", "feature")
+    with pytest.raises(rel.ReleaseError, match="lacks changes"):
+        rel.skip_reason(repo.listed, repo.unmerged)
+    with pytest.raises(rel.ReleaseError, match="full history"):
+        rel.skip_reason("f" * 40, repo.docs)
+
+
+def test_defaults_to_github_main_not_a_stale_local_one(rel, repo):
+    rel.git("reset", "-q", "--hard", repo.first)
+    assert rel.resolve_commit() == repo.listed
+
+
+def test_packaging_list_comes_from_the_commit(rel, repo):
+    (rel.ROOT / rel.INPUTS).write_text("local-edit.py")
+    assert "extra.py" in rel.inputs(repo.listed)
+    assert "extra.py" not in rel.inputs(repo.docs)
+    rel.git("rm", "-q", "-f", rel.INPUTS)
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.org")
+    rel.git(*identity, "commit", "-qm", "no list")
+    with pytest.raises(rel.ReleaseError, match="predates"):
+        rel.inputs("HEAD")
+
+
 def test_only_main_can_be_released(rel, repo):
-    assert rel.resolve_commit("HEAD") == repo.listed
+    assert rel.resolve_commit() == rel.resolve_commit("HEAD") == repo.listed
     with pytest.raises(rel.ReleaseError, match="not on origin/main"):
         rel.resolve_commit("origin/feature")
 
@@ -380,8 +490,9 @@ def test_only_main_can_be_released(rel, repo):
 
 def test_inputs_cover_everything_the_image_copies(rel):
     """A module missing from the list would be absent from the image."""
-    tracked = rel.git("ls-files", "--", *rel.inputs()).stdout.split()
-    for pattern in rel.inputs():
+    listed = (rel.ROOT / rel.INPUTS).read_text().split()
+    tracked = rel.git("ls-files", "--", *listed).stdout.split()
+    for pattern in listed:
         assert rel.git("ls-files", "--", pattern).stdout, f"{pattern} matches nothing"
     needed = rel.git("ls-files", "backend/services", "backend/db").stdout.split()
     assert {path for path in needed if path.endswith(".py")} <= set(tracked)
