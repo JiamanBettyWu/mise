@@ -353,6 +353,16 @@ case. Re-derive-to-empty itself is
 unchanged: an empty result on growing evidence is correct output, it just
 isn't silent any more.)*
 
+**Run record (#149).** Apply the `inference_runs` migration before deploying
+the writer. [The graph](../backend/services/preference_inference.py) runs
+`fetch → check_evidence → infer → validate → upsert`, stopping after the
+evidence check if there are too few verdicts. `resolve_outcome` requires
+an explicit outcome (`inferred`, `empty` or `insufficient`). The removed
+count measures prior active rows retired, even when replaced one for one.
+A failed log insert prevents the heartbeat update, although preferences
+may already have changed. The [Profile copy](../frontend/src/services/inferenceCopy.js)
+uses `last_inference_run` and `last_inference_wipe` with UTC dates.
+
 **Heartbeat, not failure log.** The job stamps `profile.preferences_reviewed_at
 = now()` as the last action of a *successful* run (`run()` reaches that line
 only if the graph didn't raise — so a failure leaves it stale), for any healthy

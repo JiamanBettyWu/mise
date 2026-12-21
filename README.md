@@ -69,9 +69,8 @@ recommended on a hot day one time in twenty is the worst kind of bug:
 unreproducible. Mixing the two up gives you either that, or an app so rigid it
 suggests the same safe outfit forever.
 
-The full architecture (the four pipelines, auth, image handling, deploy
-surface) is documented in **[AGENTS.md](AGENTS.md)** — start there if you're
-working on the code.
+Start with the [architecture map](AGENTS.md#architecture-map) for service
+entry points and the [documentation map](#documentation-map) for design details.
 
 ## The honest artifacts
 
@@ -132,7 +131,7 @@ README's figure.
 
 - **Backend** → Render (auto-deploy from `main`). The service is configured in
   the Render dashboard; [render.yaml](render.yaml) is documentation of those
-  settings that Render does *not* read — see AGENTS.md → Deploy surface.
+  settings that Render does *not* read — see the [deployment guide](docs/deploy.md).
 - **Frontend** → Vercel (auto-deploy from `main`, root = `frontend/`; config in
   [frontend/vercel.json](frontend/vercel.json)).
 - **Daily outfit email** → Cloud Scheduler starts a Cloud Run job at
@@ -161,7 +160,8 @@ docs/       setup notes + design records
 
 ## Documentation map
 
-- **[AGENTS.md](AGENTS.md)** — architecture + conventions; the source of truth.
+- **[AGENTS.md](AGENTS.md)** — agent instructions, architecture map and project conventions.
+- **[docs/trip-planner.md](docs/trip-planner.md)** — graph ordering, weather fallback and parallel shopping searches.
 - **[DESIGN.md](DESIGN.md)** — frontend design system (read before any UI change).
 - **[docs/recommendation-algorithm.md](docs/recommendation-algorithm.md)** — how the daily recommender works.
 - **[docs/feedback-loop-design.md](docs/feedback-loop-design.md)** — why the feedback loop is built the way it is.

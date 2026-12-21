@@ -97,7 +97,7 @@ git push -u origin main
 The live service is **dashboard-managed, not Blueprint-managed**: Render does
 *not* read [`render.yaml`](../render.yaml). That file is documentation of the
 settings below — copy values *from* it, and keep it in step when you change
-the dashboard (see AGENTS.md → Deploy surface).
+the dashboard.
 
 1. Render dashboard → **New** → **Web Service** → connect the repo.
 2. Settings, matching `render.yaml`:
@@ -165,3 +165,21 @@ on GitHub Actions. Their credentials are listed in [daily email setup](daily-ema
 Free web services spin down when idle and take a while (tens of seconds) to wake
 on the first request — Render's exact numbers change, so check their docs. That's fine for a personal app — and it doesn't affect the daily email,
 which runs on Cloud Run.
+
+## Why the Python pins matter
+
+[uv.lock](../backend/uv.lock) fixes package versions. The old
+`requirements.txt` allowed Render to pick a different major version of
+`anthropic` from local development (#165). Production and scheduled jobs
+use `--frozen --no-dev` to install locked runtime packages without Weave,
+MCP or pytest. Start with `uv run --no-sync` to preserve that environment.
+CI installs development dependencies with `--locked` so stale locks fail.
+
+[.python-version](../backend/.python-version) selects the interpreter
+separately. Python 3.14's lazy annotations once hid a schema ordering
+error locally that raised `NameError` on import under 3.11 (#12, #13).
+Keep this file pinned even with Render's `PYTHON_VERSION` set. Without
+the file, uv can choose a newer interpreter allowed by `requires-python`.
+The `python-version` input to `setup-uv` sets `UV_PYTHON` and overrides
+the file (#167). Let uv read the file in backend workflows and keep
+Cloud Build reading it for the daily image base.

@@ -66,10 +66,9 @@ def main(*, now: datetime | None = None) -> int:
 def _attach_feedback_links(outfits: list[dict]) -> None:
     """Add 👍/👎 URLs to each logged outfit (issue #39).
 
-    Tokens are signed HERE, in-process on the Actions runner; the Render
-    backend only verifies — so FEEDBACK_SECRET must match in both places
-    (plus the local .env). Best-effort: a missing secret or URL skips the
-    links but never blocks the email.
+    This job signs tokens in Cloud Run. Render verifies them. Keep FEEDBACK_SECRET
+    identical in both places, the local .env and the GitHub rollback workflow.
+    A missing secret or URL skips the links but never blocks the email.
     """
     base_url = os.environ.get("BACKEND_PUBLIC_URL", "").rstrip("/")
     if not base_url or not os.environ.get("FEEDBACK_SECRET"):

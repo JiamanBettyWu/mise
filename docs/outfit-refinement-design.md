@@ -1,8 +1,7 @@
 # Multi-turn outfit refinement — design (#145)
 
-Scoped 2026-07-17; shipped in #145, then streaming in #154. Sibling: #144
-(email one-tap refine links, still open) — same feature, two front doors; #144
-reuses #145's persistence helper.
+The web flow shipped in #145, streaming in #154 and one-tap email links in
+#144. Both entry points use the [same graph](../backend/services/outfit_refine.py).
 
 **Last checked against the code:** 2026-10-15 ([#167](https://github.com/JiamanBettyWu/mise/issues/167)).
 Graph shape, guards, metering names and the persist semantics match
@@ -111,13 +110,28 @@ saver's memory if threads ever accumulate).
 as one hydrated outfit from `recommend()` (items + reasoning + history_id),
 plus the route taken for the UI *(shipped: `route` is `refine` | `regenerate`)*.
 
-- `history_id` doubles as the LangGraph `thread_id` — no session plumbing.
+- On the web, `history_id` doubles as the LangGraph `thread_id`.
 - **Scope guard, server-side:** 404/409 unless the row's date is today.
   Refinement is for today's generated outfits only, never historical ones.
 - Blocking JSON for v1 — a single-mode refine is one Sonnet call, not a
   pipeline; no SSE. *(shipped later: #154 added `POST
   /outfits/{history_id}/refine/stream`, which the web UI now calls; the
   blocking route remains alongside it.)*
+
+### Email and web sessions
+
+Cloud Run generates the daily outfit. Render reads the shared
+`outfit_history` row when [an email link](../backend/routers/feedback.py)
+calls `GET /feedback/refine/{token}`. Each click supplies a canned message
+and a unique thread ID, so it builds a fresh pool. Both entry points
+require a nonempty outfit from today. Generation stays outside the graph
+and the refinement prompt is independent of `OUTFIT_SYSTEM_PROMPT`.
+
+On the web, `cache_control` marks the stable weather, mode and pool prefix
+so later turns can reuse cached inventory until the pool changes.
+`stream()` validates the row before opening the response so invalid requests
+get an HTTP error. LangGraph's `updates` stream reports completed nodes.
+The stage sent to the browser names the step that runs next.
 
 ## Metering
 
@@ -141,4 +155,4 @@ DESIGN.md at implementation time.
 - Refining historical days.
 - Keeping the refinement trail.
 - SSE/streaming. *(shipped in #154.)*
-- #144's email links — separate PR on top of the shared persist helper.
+- Email links shipped separately in #144.
