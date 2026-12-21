@@ -153,3 +153,7 @@ I saw a 10:45 PM New York email dated Dec 15 land in history as Dec 16 because t
 
 ### 2026-12 — Cloud Run Jobs need the deployed image to stay available
 I kept only the newest build and lost three mornings when a newer, undeployed build displaced the live image. I now protect the production tag and move it after the no-send check passes.
+
+### 2026-12 — A manual hook and a plugin can both inject the same context
+I saw TODO.md twice because Codex ran both my manual SessionStart hook and the Baton plugin hook.
+I now check for leftover registrations after a plugin install and count copies in a fresh session's actual context.

@@ -11,6 +11,18 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-21 — Trimmed shared agent instructions and verified Baton startup
+
+The scheduled morning email arrived with both feedback buttons and four refinement links. Delivery is confirmed. Clicking a refinement link and checking the resulting history row remain open.
+
+[PR #183](https://github.com/JiamanBettyWu/mise/pull/183) merged as `6802134` from `docs/trim-agent-guidance`. Both hosts load AGENTS.md, so we kept safeguards, commands and project conventions there and moved pipeline details to guides read on demand, including [trip planning](docs/trip-planner.md). The file went from 3,192 to 838 words. CLAUDE.md still imports it. The handoff instructions distinguish the two hosts and retain explicit opt-in.
+
+Claude Code's diff-only review prompted checks of the README eval commands and the D8 link. Its full-repo review caught an overstatement about RLS. We verified that `backend/tests/test_sql_rls.py` checks enable statements and table names. Policy review remains manual. We corrected the docs rather than banning every future policy in CI. No live database check. The Python edits changed only docstrings. Offline pytest passed 350 with one opt-in live test skipped. PR checks and the post-merge main test run passed.
+
+We backed up and removed the redundant manual Codex hook and updated Claude Code's Baton from 0.4.3 to 0.5.0. The Codex prompt preview omitted hook output, so we counted the complete payload in a fresh CLI request captured locally. That request and Claude Code's startup log each contained one copy. See [the hook lesson](LEARNINGS.md#2026-12--a-manual-hook-and-a-plugin-can-both-inject-the-same-context). [Baton #14](https://github.com/JiamanBettyWu/baton/issues/14) tracks a version header for a dedicated Baton session.
+
+---
+
 ## 2026-12-20 — Restored daily email scheduling
 
 Cloud Scheduler triggered Dec 18–20 but the deployed image was missing. Cleanup kept only the newest build, which had never been deployed. We deployed the reviewed Dec 16 build, verified the preview and connections without sending, then restored send mode and the 07:30 Eastern schedule. Confirm delivery Dec 21.
@@ -402,6 +414,7 @@ Two redesign follow-ups shipped back-to-back.
 A compressed index of what shipped, grouped by session (newest first). Full
 narrative for each is in the dated entries above.
 
+- **2026-12-21** — [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared instructions and moved implementation details into guides. No linked Mise issue.
 - **2026-12-20** — [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the deployed daily image from cleanup.
 - **2026-12-16** — [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) moved daily email to Cloud Run and aligned recommendation dates with Eastern time.
 - **2026-11-05:** [#149](https://github.com/JiamanBettyWu/mise/issues/149) (`inference_runs` log table — one row per completed weekly run with explicit `outcome` + verdict/written/removed counts, written before the heartbeat; `GET /profile` carries newest run + newest wipe; Profile empty state names the outcome ("No patterns in the latest review (2 retired on Jul 6)"), dates in UTC; Actions `::warning::` for the wipe case; review caught TZ-dependent tests, the one-week wipe visibility, "this week" vs a stale heartbeat, and a loading-state false diagnosis → [PR #178](https://github.com/JiamanBettyWu/mise/pull/178)).
