@@ -1,8 +1,19 @@
 steps:
   - name: gcr.io/cloud-builders/docker
     env: ['DOCKER_BUILDKIT=1']
-    args: ['build', '--build-arg', 'PYTHON_VERSION=${_PYTHON_VERSION}', '-t', 'us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:$BUILD_ID', '.']
-images: ['us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:$BUILD_ID']
+    args:
+      - build
+      - --build-arg
+      - PYTHON_VERSION=${_PYTHON_VERSION}
+      - -t
+      - us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:$BUILD_ID
+      - -t
+      - us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:git-${_GIT_SHA}
+      - .
+# Both tags point at one digest, which ties the commit, build and image together.
+images:
+  - us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:$BUILD_ID
+  - us-east1-docker.pkg.dev/$PROJECT_ID/mise-daily/outfit:git-${_GIT_SHA}
 timeout: 600s
 options:
   logging: CLOUD_LOGGING_ONLY

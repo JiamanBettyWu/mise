@@ -20,42 +20,94 @@ Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler enabled.
   allowed to use the respective service accounts and to create and update
   Artifact Registry tags. The repository must allow mutable tags.
 
-## Rebuild from the repository root
+## Release a code change
 
-1. Run `bash deploy/daily/build.sh`. It packages committed inputs from HEAD after
-   checking that the branch contains the latest main. Record the successful Cloud Build ID. Docker runs remotely.
-2. For a config change, run `uv --project backend run --frozen python deploy/daily/config.py`.
+`release.py` releases the latest main on GitHub, whatever is checked out locally.
+`--commit` picks another commit on main. Run it from the repository root.
+`plan` and `verify` are read-only.
+
+```sh
+python3 deploy/daily/release.py plan      # would main be released, and why
+python3 deploy/daily/release.py release   # build, check, switch, verify
+python3 deploy/daily/release.py verify    # is the live job healthy
+```
+
+A release goes through these steps:
+
+1. Skip if nothing in [inputs.txt](inputs.txt) changed since the deployed commit,
+   or if the commit is older. Refuse a commit that lacks changes already deployed,
+   such as the tip of an old merged branch. `inputs.txt` is also the list of files packaged into
+   the image, so add new daily files there.
+2. Build the commit with Cloud Build. The image gets a build ID tag and a
+   `git-<sha>` tag, which ties commit, build and digest together.
+3. Run check mode in a separate `mise-daily-candidate` job, using the config
+   version the live job uses. It has no marker bucket, so it cannot claim a date.
+   Confirm that the check ran this image and not one from an overlapping release.
+4. Tag the old image `production-previous`, then change only the image on
+   `mise-daily`. The job stays in send mode.
+5. Verify the digest, commit, `production` tag, job settings and schedule.
+   On any failure, restore the old image and tags, and verify them. Ctrl-C
+   stops the release after the current step, with a rollback if needed. It has no
+   effect during a rollback.
+
+If a release dies partway, run `release` again. It finishes a switch that moved the
+image but not the tag.
+
+Releases are deferred from 07:00 to 08:59 Eastern and refused if the job is
+paused or in check mode. The candidate check does not generate an outfit, so it
+cannot catch a bad prompt.
+
+## Change the config or set up the job
+
+`deploy.sh` leaves the live job in check mode, so use it only here.
+
+1. Run `uv --project backend run --frozen python deploy/daily/config.py`.
    It publishes only the daily settings from the root .env. Record the version.
    Keep the feedback signing key in sync with Render. Disable obsolete versions
    after testing and check the six-version free allowance.
-3. Pause the scheduler before updating. Run
-   `bash deploy/daily/deploy.sh BUILD_ID SECRET_VERSION`. This leaves the job
-   in check mode. It verifies reads and Gmail login without sending or running
-   generation. Review Cloud Run execution logs. Never print secret values.
+2. If there is no image yet, or the job is broken and needs a code fix, run
+   `python3 deploy/daily/release.py build`. It needs no live job and prints the image tag.
+3. Pause the scheduler. Run
+   `bash deploy/daily/deploy.sh IMAGE_TAG SECRET_VERSION`, where `IMAGE_TAG` is a
+   build ID or `git-<sha>` tag. It verifies reads and Gmail login without sending
+   or running generation. Review Cloud Run execution logs. Never print secret values.
    If tagging fails, the job stays in check mode. Keep Scheduler paused,
-   fix tag permissions or immutability, and rerun step 3. Before enabling
-   delivery, verify that the build ID and `production` tag share a digest
-   with `gcloud artifacts docker images list us-east1-docker.pkg.dev/$GCP_PROJECT/mise-daily/outfit --include-tags`.
+   fix tag permissions or immutability, and rerun this step.
 4. For initial setup only, `bash deploy/daily/schedule.sh` creates the paused
    trigger. The scheduler account needs roles/run.invoker on this job.
 5. Verify no GitHub daily run is pending and disable that workflow before
    enabling delivery. Run `gcloud run jobs update mise-daily --args=send --region=us-east1 --project="$GCP_PROJECT"`
    and `gcloud scheduler jobs resume mise-daily --location=us-east1 --project="$GCP_PROJECT"`
-   if paused. Check the first morning in Cloud Run and Gmail. Scheduler success
-   only confirms the trigger was accepted.
+   if paused. Then run `release.py verify`. Check the first morning in Cloud Run
+   and Gmail. Scheduler success only confirms the trigger was accepted.
 
 ## Recovery
 
-Pause Cloud Scheduler and wait for active executions to finish before
+**A bad release that passed its checks**, such as a poor prompt: revert the commit
+on main and release that. To go back sooner, run
+`python3 deploy/daily/release.py release --commit GOOD_SHA --force`. It rebuilds the
+image if cleanup has deleted it. The next release from main replaces it. For commits
+from before `inputs.txt` existed, use the `production-previous` commands below.
+
+**`ROLLBACK INCOMPLETE`**: the message lists what is wrong. Point the job at the
+`production-previous` image, move the `production` tag to it, then run `verify`.
+
+```sh
+image="us-east1-docker.pkg.dev/$GCP_PROJECT/mise-daily/outfit"
+gcloud run jobs update mise-daily --region=us-east1 --project="$GCP_PROJECT" --image="$image:production-previous"
+gcloud artifacts docker tags add "$image:production-previous" "$image:production" --project="$GCP_PROJECT"
+```
+
+**Falling back to GitHub.** Pause Cloud Scheduler and wait for active executions to finish before
 using the manual GitHub fallback. Only Cloud Run observes the date marker. Between 07:00 and
 08:59 Eastern it claims the local date before generation. If execution fails
 after claiming, automatic retries cannot send a duplicate. Check Gmail and
 outfit history before any manual resend. An operator can remove that day's
 marker if no message was sent. The runtime cannot delete markers.
 
-Artifact Registry keeps the newest build and the image tagged production.
-The deploy script moves that tag after a successful check. Other images become
-eligible for deletion after a day. Rebuild expired images from source.
+Artifact Registry keeps the newest build and images whose tag starts with
+`production`, including `production-previous`. Other images become eligible for
+deletion after a day. Rebuild expired images from source.
 
 ## One manual delivery
 
