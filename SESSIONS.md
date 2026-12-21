@@ -11,6 +11,22 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-21 (later) — Daily email release tool, PR 1 of 3 for #181
+
+[PR #184](https://github.com/JiamanBettyWu/mise/pull/184) merged as `d18280e`. It is part of [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open. `deploy/daily/release.py` replaces `build.sh` with four commands: `plan` and `verify` (read-only), `release` and `build`. A release builds a commit on main, checks it in a separate `mise-daily-candidate` job, changes only the image on `mise-daily`, verifies, and restores the old image and tags on failure. `deploy/daily/inputs.txt` is the one list of files that go into the image and count as a daily change. `deploy.sh` stays for config changes and first setup, because it leaves the live job in check mode.
+
+**The plan.** Betty approved three PRs: (1) release logic, (2) a GitHub workflow that runs after `Tests` passes on main, plus a Google Cloud setup script for Workload Identity Federation and a limited `mise-releaser` account, (3) a missed-release detector and failure demos on a rehearsal job, never on `mise-daily`. Google Cloud changes need her OK each time. This session made none. The candidate check does not generate an outfit, so it can't catch a bad prompt. We accepted that because a real generation costs money and writes to outfit history.
+
+**Which commit is live.** The live image is build `0c383767-9452-4fa5-950c-aef77e016e08`, digest `sha256:4f46fb158176…`. It has no `git-<sha>` tag, so the tool reports "not recorded" and the first release always deploys. We compared the build's source archive with git: all 32 files match `440d4b2`.
+
+**Three rounds of review.** `/code-review high` found 10, then 3, then 5 issues, all real and all fixed. The first round caught regressions from deleting `build.sh`, such as releasing a stale local `main`. The later rounds were about rollback, backup tags and stop signals, and three of the last five came from our own fixes. The final design holds stop signals during the switch and acts on them between steps. We stopped after round three because the remaining cases were rare, while the real release path was still untested. The last round of fixes had tests and a self-review, but no independent review. We also removed safeguards one at a time to see whether the tests noticed. See the three new December entries in [LEARNINGS.md](LEARNINGS.md).
+
+**Validation.** Offline suite 407 passed, 1 skipped. CI passed on the PR and on main. `plan` and `verify` ran against the live job. Build, candidate check, switch and rollback have only run against a fake Google Cloud in `backend/tests/test_daily_release.py`.
+
+**For PR 2.** Use `fetch-depth: 0` (a shallow clone makes the tool refuse). `skipped` and `deferred` exit 0 with only a printed line, so the workflow needs a machine-readable result. Failed builds should link to `logUrl` from `gcloud builds describe`. Allow one release at a time. `workflow_run` also fires for fork PRs and only works once the file is on main, so check event, branch and repository. `sts.googleapis.com` is not enabled yet. Actions logs are public, so link to Google Cloud logs and don't print them.
+
+---
+
 ## 2026-12-21 — Trimmed shared agent instructions and verified Baton startup
 
 The scheduled morning email arrived with both feedback buttons and four refinement links. Delivery is confirmed. Clicking a refinement link and checking the resulting history row remain open.
@@ -414,6 +430,7 @@ Two redesign follow-ups shipped back-to-back.
 A compressed index of what shipped, grouped by session (newest first). Full
 narrative for each is in the dated entries above.
 
+- **2026-12-21 (later)** — [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added the daily email release tool with candidate check and rollback. PR 1 of 3 for [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21** — [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared instructions and moved implementation details into guides. No linked Mise issue.
 - **2026-12-20** — [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the deployed daily image from cleanup.
 - **2026-12-16** — [PR #180](https://github.com/JiamanBettyWu/mise/pull/180) moved daily email to Cloud Run and aligned recommendation dates with Eastern time.

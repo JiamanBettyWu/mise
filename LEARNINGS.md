@@ -157,3 +157,12 @@ I kept only the newest build and lost three mornings when a newer, undeployed bu
 ### 2026-12 — A manual hook and a plugin can both inject the same context
 I saw TODO.md twice because Codex ran both my manual SessionStart hook and the Baton plugin hook.
 I now check for leftover registrations after a plugin install and count copies in a fresh session's actual context.
+
+### 2026-12 — `gcloud` moves an image tag in two steps
+I assumed `gcloud artifacts docker tags add` moves a tag in one go. The SDK source shows it deletes the old tag, then creates the new one, so a failure in between can leave my live or backup image open to cleanup. I now look up where the tag is after any error and put it back if it's gone.
+
+### 2026-12 — Cloud Run can't test a new image inside the live job
+`gcloud run jobs execute` can override args and env vars, but not the image, so checking a new image in `mise-daily` means changing the live job first. I now check it in a separate `mise-daily-candidate` job and confirm from the execution record which image it ran.
+
+### 2026-12 — Fixing rollback code created new rollback bugs
+Three reviews of the release tool found 10, 3 and 5 real issues, and three of the last five came from my own fixes. Breaking each safeguard on purpose showed which ones my tests didn't cover, but only for failures I had already thought of.

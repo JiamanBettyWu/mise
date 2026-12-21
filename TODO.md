@@ -16,6 +16,7 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 **Shipped 2026-12-21**
 
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 1 of 3) → [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added `deploy/daily/release.py` with a candidate check, verification and rollback. Merging it did not deploy the daily email. The live image is still the Dec 16 build.
 - [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared agent instructions and linked the technical guides. Baton now injects context once in both hosts.
 - [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) follow-up passed. The scheduled email arrived with both feedback buttons and four refinement links.
 
@@ -38,24 +39,25 @@ See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for enviro
 
 - **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
 - **Journal link** — the Issues link in the `SESSIONS.md` header still points to `wardrobe-ai`. Confirm switching it to `mise`.
+- **First real release is unproven** — build, switch and rollback in `release.py` have only run against a fake Google Cloud. If `gcloud run jobs update --image` changes any other job field, a good release rolls back and may wrongly report `ROLLBACK INCOMPLETE`.
 
 ## Next time I sit down, pick one
 
-1. **Check a refinement (#144/#145/#154).** Confirm the revised outfit appears, `item_ids` changed, the verdict cleared and `config.refined` is true.
+1. **Supervised daily release, then PR 2 of #181.** Outside 07:00–09:00 Eastern, from an updated `main`, set `GCP_PROJECT` and run `python3 deploy/daily/release.py plan`, then `release`, then `verify`.
+   It creates `mise-daily-candidate` and updates the live job. Agents need Betty's OK first. Then start the GitHub workflow and Google Cloud setup script. Notes for PR 2 are in [SESSIONS.md](SESSIONS.md) 2026-12-21 (later).
+2. **Check a refinement (#144/#145/#154).** Confirm the revised outfit appears, `item_ids` changed, the verdict cleared and `config.refined` is true.
    Look for `outfit_refine_route` and `outfit_refine` in `llm_usage`. Check web turn 2+ for cache reads.
-2. **Re-run the overdue diversity report** using the [README command](README.md#diagnostics--evals-run-from-the-repo-root).
+3. **Re-run the overdue diversity report** using the [README command](README.md#diagnostics--evals-run-from-the-repo-root).
    Diff against `backend/evals/reports/diversity/2026-07-09.md` to assess satin-skirt alternation (#135).
    Baseline bottoms entropy 0.902, median gap 3d, repeats within 3d 61%.
-3. **Watch a newly added item** for a week. If it never appears, revisit the deferred multiplier in [#159](https://github.com/JiamanBettyWu/mise/issues/159).
+4. **Watch a newly added item** for a week. If it never appears, revisit the deferred multiplier in [#159](https://github.com/JiamanBettyWu/mise/issues/159).
    Bulk adds dilute the prompt. Check the Cloud Run log near the candidate pool.
-4. **Curate weekly inference (#62).** Keep tagging verdicts. In Profile, dismiss incorrect patterns (blocks re-emission) or use “Edit & own” to promote one to a hard preference.
+5. **Curate weekly inference (#62).** Keep tagging verdicts. In Profile, dismiss incorrect patterns (blocks re-emission) or use “Edit & own” to promote one to a hard preference.
    Check the review heartbeat for stale runs and watch for a shift toward open footwear in athleisure before adjusting the learned preferences prompt.
-5. **Check a real-event morning (#64).** Look for `calendar: N event(s) → modes: …` in Cloud Run and the calendar explanation in the email.
-6. **Sport-sandal experiment.** Tag bad Elevated picks with `specific_items` thumbs down. If they persist after several tags, revisit `SMALL_CATEGORY_MAX` (5→4) in `outfit_history.py`. Exclude athleisure.
-7. **Spot-check catalog warmth (#18).** Correct inaccurate ratings. Backfill preserves non-null values.
-8. **[#4](https://github.com/JiamanBettyWu/mise/issues/4)** — tune trip planner prompts after using the planner for Oaxaca.
-
-Deferred for later — [#181](https://github.com/JiamanBettyWu/mise/issues/181) automates daily releases, rollback and version checks.
+6. **Check a real-event morning (#64).** Look for `calendar: N event(s) → modes: …` in Cloud Run and the calendar explanation in the email.
+7. **Sport-sandal experiment.** Tag bad Elevated picks with `specific_items` thumbs down. If they persist after several tags, revisit `SMALL_CATEGORY_MAX` (5→4) in `outfit_history.py`. Exclude athleisure.
+8. **Spot-check catalog warmth (#18).** Correct inaccurate ratings. Backfill preserves non-null values.
+9. **[#4](https://github.com/JiamanBettyWu/mise/issues/4)** — tune trip planner prompts after using the planner for Oaxaca.
 
 Other tracked-but-not-urgent: [#1](https://github.com/JiamanBettyWu/mise/issues/1)
 (catalog by categories), [#136](https://github.com/JiamanBettyWu/mise/issues/136) (cross-family
