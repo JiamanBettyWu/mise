@@ -1,3 +1,12 @@
+"""Prepare uploads for both storage and vision.
+
+frontend/src/services/image.js downscales when possible. Always run
+ensure_under_limit on the server too. It converts HEIC to browser-safe JPEG
+and shrinks oversized uploads. Use the returned bytes for both consumers
+and the returned MIME type for the storage path in services/storage.py.
+The original filename can still describe the pre-conversion format.
+"""
+
 import io
 
 from PIL import Image

@@ -23,8 +23,8 @@ is where almost all the math lives.
 
 Used by `POST /outfits/recommend` and its SSE twin `POST /outfits/recommend/stream`
 (the one the web Generate button calls — same `recommend()`, plus an `on_stage`
-progress callback) and `jobs/daily_outfit.py` (the morning email, GitHub
-Actions cron). Same code path; the job passes named modes
+progress callback feeding a queue from a worker thread) and
+`jobs/daily_outfit.py` (the morning email on Cloud Run). In this shared path, the job passes named modes
 (Smart casual / Athleisure / Elevated), the web UI passes none.
 
 Two profile inputs (#61) feed the pipeline before any stage runs: when no
@@ -253,7 +253,7 @@ deterministically per the organizing principle, not asked for in prose),
 sampler's job, different granularity), and (3) passes structural validation.
 Every rejection is logged with its exact reason, and the sampled candidate
 pool is logged at the top of each run, so "why did/didn't item X appear?"
-always has an answer in the Actions/Render logs. Fallbacks, in severity
+can be investigated in Cloud Run (daily) or Render (web) logs. Fallbacks, in severity
 order: no structurally-valid candidate → the first non-blocked one goes
 through the #46 repair machinery as before (a fresh outfit needing repair
 beats a repeat); all candidates blocked or repeats → serve a repeat (annoying
@@ -330,7 +330,7 @@ Prompt rules that interact with the sampler:
   footwear, no dupe/unknown ids; no minimums — omission stays valid) → up to
   `MAX_REPAIR_ATTEMPTS = 2` *targeted* repair calls quoting the violations
   back → deterministic `drop_extras` fallback. The daily email can never fail
-  on a structural slip; repairs log warnings (grep the Actions logs for the
+  on a structural slip; repairs log warnings (grep the Cloud Run logs for the
   rate).
 
 Each non-skip outfit is logged to `outfit_history` (one row per mode per
