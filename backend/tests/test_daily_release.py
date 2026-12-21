@@ -350,6 +350,7 @@ def repo(rel, tmp_path, monkeypatch):
         prompt=commit("backend/services/recommend.py", "two"),
         docs=commit("deploy/daily/README.md", "docs"),
     )
+    shas.listed = commit("deploy/daily/inputs.txt", "\n".join([*listed, "extra.py"]))
     git("switch", "-qc", "feature")
     shas.unmerged = commit("backend/services/recommend.py", "three")
     git("switch", "-q", "main")
@@ -365,10 +366,11 @@ def test_skip_rules(rel, repo):
     assert rel.skip_reason(repo.docs, repo.docs) == "already deployed"
     assert "older" in rel.skip_reason(repo.docs, repo.first)
     assert "no daily inputs" in rel.skip_reason(repo.prompt, repo.docs)
+    assert rel.skip_reason(repo.docs, repo.listed) is None  # packaging list changed
 
 
 def test_only_main_can_be_released(rel, repo):
-    assert rel.resolve_commit("HEAD") == repo.docs
+    assert rel.resolve_commit("HEAD") == repo.listed
     with pytest.raises(rel.ReleaseError, match="not on origin/main"):
         rel.resolve_commit("origin/feature")
 

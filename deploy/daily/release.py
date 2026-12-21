@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[2]
 REGION = "us-east1"
 SECRET = "mise-daily-config"
+TRIGGER = "mise-daily"  # Rehearsals check this one too, so they need no trigger.
 SCHEDULE = ("30 7 * * *", "America/New_York")
 BUILD_TIMEOUT_S = 15 * 60
 
@@ -71,8 +72,11 @@ def git(*args, ok=(0,)):
     return run("git", *args, ok=ok)
 
 
+INPUTS = "deploy/daily/inputs.txt"
+
+
 def inputs():
-    return (ROOT / "deploy/daily/inputs.txt").read_text().split()
+    return (ROOT / INPUTS).read_text().split()
 
 
 def is_ancestor(older, newer):
@@ -100,7 +104,9 @@ def skip_reason(deployed, sha):
         return None
     if is_ancestor(sha, deployed):
         return f"older than the deployed {deployed[:7]}"
-    diff = git("diff", "--quiet", deployed, sha, "--", *inputs(), ok=(0, 1))
+    # The list itself counts: adding a file to it changes what gets packaged.
+    paths = (INPUTS, *inputs())
+    diff = git("diff", "--quiet", deployed, sha, "--", *paths, ok=(0, 1))
     return None if diff.returncode else f"no daily inputs changed since {deployed[:7]}"
 
 
@@ -200,7 +206,7 @@ def delivery_problems(target, spec):
     if container(spec).get("args") != ["send"]:
         problems.append(f"{target.job} is not in send mode")
     trigger = gcloud_json(
-        target, "scheduler", "jobs", "describe", target.job, f"--location={REGION}"
+        target, "scheduler", "jobs", "describe", TRIGGER, f"--location={REGION}"
     )
     if trigger["state"] != "ENABLED":
         problems.append(f"Scheduler is {trigger['state']}")
