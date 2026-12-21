@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -60,9 +61,9 @@ class Target:
         return f"{REGION}-docker.pkg.dev/{self.project}/mise-daily/outfit"
 
 
-def run(*args, ok=(0,)):
+def run(*args, ok=(0,), **options):
     """Run a command quietly. Its output appears only if it fails."""
-    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, **options)
     if result.returncode not in ok:
         detail = (result.stderr or result.stdout).strip()[-2000:]
         raise ReleaseError(f"{' '.join(args[:4])} failed: {detail}")
@@ -134,7 +135,9 @@ def skip_reason(deployed, sha):
 
 
 def gcloud(target, *args):
-    return run("gcloud", *args, f"--project={target.project}", "--quiet").stdout
+    # Its own session, or Ctrl-C would also reach the gcloud doing a rollback.
+    command = ("gcloud", *args, f"--project={target.project}", "--quiet")
+    return run(*command, start_new_session=True).stdout
 
 
 def gcloud_json(target, *args):
@@ -164,12 +167,33 @@ def commit_for(images, digest):
     return shas[0] if shas else None
 
 
-def set_tag(target, digest, tag):
+def add_tag(target, digest, tag):
     gcloud(
         target,
         *("artifacts", "docker", "tags", "add"),
         *(f"{target.image}@{digest}", f"{target.image}:{tag}"),
     )
+
+
+def set_tag(target, digest, tag):
+    """Move a tag. gcloud deletes the old one first, so put it back on failure."""
+    holder = digest_for(registry(target), tag)
+    if holder == digest:
+        return
+    try:
+        add_tag(target, digest, tag)
+    except ReleaseError as error:
+        if holder is None:
+            raise
+        try:
+            if digest_for(registry(target), tag) is None:
+                add_tag(target, holder, tag)
+        except ReleaseError as lost:
+            raise ReleaseError(
+                f"{error} The {tag} tag may now be missing, which leaves {holder} "
+                f"unprotected from cleanup. Tag it by hand. {lost}"
+            ) from error
+        raise
 
 
 def describe_job(target):
@@ -250,6 +274,18 @@ def image_problems(target, digest, sha, settings):
     if without_image(spec) != settings:
         problems.append(f"{target.job} settings other than the image changed")
     return problems
+
+
+@contextmanager
+def uninterrupted():
+    """Ignore stop signals, so a second Ctrl-C can't cut a rollback short."""
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = {number: signal.signal(number, signal.SIG_IGN) for number in signals}
+    try:
+        yield
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
 
 
 def attempt(check, *args):
@@ -366,12 +402,15 @@ def switch(target, digest, sha, old_digest, old_sha, settings):
     # Finishing an interrupted release: the live image is already the new one, so
     # it is no backup, and production-previous must keep the one it has.
     backup = old_digest if old_digest != digest else None
+    older_backup = digest_for(registry(target), target.previous_tag)
     if backup:
         try:
-            set_tag(target, backup, target.previous_tag)
+            with uninterrupted():
+                set_tag(target, backup, target.previous_tag)
         except ReleaseError as error:
             raise ReleaseError(
-                f"Could not protect the old image. Production is unchanged. {error}"
+                "Could not protect the old image. The job and the "
+                f"{target.tag} tag are unchanged. {error}"
             ) from error
     try:
         set_image(target, digest)
@@ -382,28 +421,39 @@ def switch(target, digest, sha, old_digest, old_sha, settings):
             raise ReleaseError("; ".join(problems))
     # BaseException so an interruption between the two updates also rolls back.
     except BaseException as error:
-        reason = str(error) or type(error).__name__
-        if not backup:
-            raise ReleaseError(
-                f"Release failed with no other image to restore: {reason}. "
-                f"{production_state(target)} Once fixed, run release again to finish."
-            ) from error
-        # Try both even if one fails, then judge by what production really is.
-        failures = attempt(set_image, target, backup)
-        failures += attempt(set_tag, target, backup, target.tag)
-        problems = attempt(image_problems, target, backup, old_sha, settings)
-        if problems:
-            raise ReleaseError(
-                f"ROLLBACK INCOMPLETE, fix by hand: {'; '.join(problems + failures)}. "
-                f"{production_state(target)} The release failed because: {reason}"
-            ) from error
-        # A rollback can't fix these, so report them apart from its own result.
-        blocked = attempt(lambda: delivery_problems(target, describe_job(target)))
-        warning = f" Email may still not be sent: {'; '.join(blocked)}." * bool(blocked)
-        raise ReleaseError(
-            f"Rolled back to {backup} and verified it.{warning} "
-            f"The release failed because: {reason}"
-        ) from error
+        with uninterrupted():
+            reason = str(error) or type(error).__name__
+            if not backup:
+                message = (
+                    f"Release failed with no other image to restore: {reason}. "
+                    f"{production_state(target)} Once fixed, run release again to "
+                    "finish."
+                )
+            else:
+                result = roll_back(target, backup, old_sha, settings, older_backup)
+                message = f"{result} The release failed because: {reason}"
+        raise ReleaseError(message) from error
+
+
+def roll_back(target, backup, old_sha, settings, older_backup):
+    """Restore the image and tags. Returns what happened, for the error message."""
+    # Try both even if one fails, then judge by what production really is.
+    failures = attempt(set_image, target, backup)
+    failures += attempt(set_tag, target, backup, target.tag)
+    problems = attempt(image_problems, target, backup, old_sha, settings)
+    if problems:
+        # production-previous stays on the backup: the manual steps need it there.
+        return (
+            f"ROLLBACK INCOMPLETE, fix by hand: {'; '.join(problems + failures)}. "
+            f"{production_state(target)}"
+        )
+    # Neither of these undoes the rollback, so report them apart from its result.
+    warnings = []
+    if older_backup:
+        warnings += attempt(set_tag, target, older_backup, target.previous_tag)
+    if blocked := attempt(lambda: delivery_problems(target, describe_job(target))):
+        warnings.append(f"Email may still not be sent: {'; '.join(blocked)}.")
+    return " ".join([f"Rolled back to {backup} and verified it.", *warnings])
 
 
 def next_step(target, sha, live, images):

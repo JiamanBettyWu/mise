@@ -46,7 +46,8 @@ A release goes through these steps:
 4. Tag the old image `production-previous`, then change only the image on
    `mise-daily`. The job stays in send mode.
 5. Verify the digest, commit, `production` tag, job settings and schedule.
-   On any failure, restore the old image and tag, and verify them.
+   On any failure, restore the old image and tags, and verify them. Stop signals
+   such as Ctrl-C are ignored until the rollback finishes.
 
 If a release dies partway, run `release` again. It finishes a switch that moved the
 image but not the tag.

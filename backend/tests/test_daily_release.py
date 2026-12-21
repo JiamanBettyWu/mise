@@ -7,6 +7,8 @@ on what production ends up as rather than on the commands issued.
 import copy
 import importlib
 import json
+import os
+import signal
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -57,6 +59,7 @@ class FakeCloud:
         self.build_status = "SUCCESS"
         self.calls = []
         self.candidate_image = None
+        self.failed_tag_creates = 0
         self.executions = []
         self.hooks = {}  # command prefix -> function run before the command
 
@@ -102,6 +105,10 @@ class FakeCloud:
             for tags in self.images.values():
                 if tag in tags:
                     tags.remove(tag)
+            # Like gcloud: the old tag is already deleted when creating fails.
+            if self.failed_tag_creates:
+                self.failed_tag_creates -= 1
+                raise self.rel.ReleaseError("tag create failed")
             self.images[digest].append(tag)
         elif command.startswith("run jobs describe"):
             spec = copy.deepcopy(self.spec)
@@ -291,6 +298,66 @@ def test_failed_rollback_says_so(rel, cloud, monkeypatch):
         rel.release(cloud.target)
     assert f"runs outfit@{NEW} and the production tag points to {OLD}" in str(e.value)
     assert cloud.production == OLD  # the tag is restored even though the image wasn't
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_second_signal_does_not_stop_the_rollback(rel, cloud, monkeypatch, number):
+    previous = signal.signal(number, rel.interrupt)
+    try:
+        # Every update of the live job, forward and back, gets a stop signal.
+        cloud.hooks["run jobs update"] = lambda: os.kill(os.getpid(), number)
+        with pytest.raises(rel.ReleaseError, match="Rolled back.*KeyboardInterrupt"):
+            rel.release(cloud.target)
+        assert len(cloud.called("run jobs update")) == 2
+        assert signal.getsignal(number) is rel.interrupt
+    finally:
+        signal.signal(number, previous)
+    assert_rolled_back(cloud)
+
+
+def test_gcloud_is_out_of_reach_of_terminal_signals(rel, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(
+        rel.subprocess,
+        "run",
+        lambda args, **kw: seen.update(kw) or SimpleNamespace(returncode=0, stdout=""),
+    )
+    rel.gcloud(rel.Target("proj"), "info")
+    assert seen["start_new_session"] is True
+
+
+def test_rollback_gives_the_older_backup_its_tag_back(rel, cloud):
+    cloud.images["sha256:older"] = ["production-previous"]
+    cloud.hooks["scheduler jobs describe"] = lambda: cloud.scheduler.update(
+        state="PAUSED" if cloud.live == NEW else "ENABLED"
+    )
+    with pytest.raises(rel.ReleaseError, match="Rolled back"):
+        rel.release(cloud.target)
+    assert_rolled_back(cloud)
+    assert cloud.images["sha256:older"] == ["production-previous"]
+
+
+def test_failed_backup_tag_is_put_back(rel, cloud):
+    cloud.images["sha256:older"] = ["production-previous"]
+    cloud.failed_tag_creates = 1
+    with pytest.raises(rel.ReleaseError, match="Could not protect") as error:
+        rel.release(cloud.target)
+    assert "missing" not in str(error.value)
+    assert cloud.images["sha256:older"] == ["production-previous"]
+    assert not cloud.called("run jobs update")
+
+
+def test_lost_backup_tag_is_reported(rel, cloud):
+    cloud.images["sha256:older"] = ["production-previous"]
+    cloud.failed_tag_creates = 2
+    with pytest.raises(rel.ReleaseError, match="missing.*sha256:older unprotected"):
+        rel.release(cloud.target)
+    assert not cloud.called("run jobs update")
+
+
+def test_tag_already_in_place_is_not_touched(rel, cloud):
+    rel.set_tag(cloud.target, OLD, "production")
+    assert not cloud.called("artifacts docker tags add")
 
 
 def test_failure_without_a_backup_says_what_is_live(rel, cloud):
