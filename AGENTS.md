@@ -59,8 +59,9 @@ Read the relevant service and guide before changing a flow.
   in `localStorage` and sends `X-App-Password` against `APP_PASSWORD`.
 - Keep the [Supabase service role](backend/db/supabase.py) server-side.
   It bypasses row-level security. Every new table migration must include
-  `alter table public.<table> enable row level security;` with no public
-  policies. [CI checks this](backend/tests/test_sql_rls.py).
+  `alter table public.<table> enable row level security;`.
+  [CI checks RLS enable statements and table names](backend/tests/test_sql_rls.py).
+  Manually verify that the migration grants no public access through policies.
 - Always run [ensure_under_limit](backend/services/image.py) on uploads,
   even after client resizing. Store the converted bytes using their returned
   MIME type and send the same bytes to vision.
