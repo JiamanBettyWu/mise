@@ -56,26 +56,41 @@ def _render_outfit(index: int, outfit: dict) -> str:
 </div>
 """
 
-    items_html = "".join(
-        f"""<td style="padding:4px;text-align:center;vertical-align:top;width:33%;">
-          <img src="{escape(item['photo_url'])}" alt="{escape(item['name'])}"
-               style="width:100%;max-width:180px;aspect-ratio:1/1;object-fit:cover;
-                      border-radius:6px;background:#eee;display:block;" />
-          <div style="font-size:12px;margin-top:4px;line-height:1.3;">
-            {escape(item['name'])}
-          </div>
-        </td>""" for item in outfit["items"]
-    )
+    items_html = _render_item_rows(outfit["items"])
     return f"""\
 <div style="border:1px solid #ddd;border-radius:10px;padding:12px;margin-bottom:12px;">
   <h3 style="margin:0 0 4px;">{escape(label)}</h3>
   <p style="margin:0 0 10px;color:#555;font-size:14px;">{reasoning}</p>
   <table cellpadding="0" cellspacing="0" border="0" width="100%"
-         style="border-collapse:collapse;"><tr>{items_html}</tr></table>
+         style="border-collapse:collapse;table-layout:fixed;">{items_html}</table>
   {_render_feedback_links(outfit.get("feedback_urls"))}
   {_render_refine_links(outfit.get("refine_urls"))}
 </div>
 """
+
+
+def _render_item_rows(items: list[dict]) -> str:
+    """Table rows of two or three photos, so a big outfit wraps instead of
+    shrinking. A table because email clients don't reliably support flex or grid."""
+    columns = 2 if len(items) in (1, 2, 4) else 3  # 4 looks better as 2+2 than 3+1
+    cell_style = (
+        f"padding:4px;text-align:center;vertical-align:top;width:{100 // columns}%;"
+    )
+    rows = []
+    for start in range(0, len(items), columns):
+        row = items[start : start + columns]
+        cells = "".join(f"""<td style="{cell_style}">
+          <img src="{escape(item['photo_url'])}" alt="{escape(item['name'])}"
+               style="width:100%;max-width:180px;aspect-ratio:1/1;object-fit:cover;
+                      border-radius:6px;background:#eee;display:block;margin:0 auto;" />
+          <div style="font-size:12px;margin-top:4px;line-height:1.3;">
+            {escape(item['name'])}
+          </div>
+        </td>""" for item in row)
+        # Empty cells keep a short last row at the same photo size.
+        cells += f'<td style="{cell_style}"></td>' * (columns - len(row))
+        rows.append(f"<tr>{cells}</tr>")
+    return "".join(rows)
 
 
 def _render_feedback_links(urls: dict | None) -> str:
