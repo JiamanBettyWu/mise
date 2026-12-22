@@ -166,3 +166,12 @@ I assumed `gcloud artifacts docker tags add` moves a tag in one go. The SDK sour
 
 ### 2026-12 — Fixing rollback code created new rollback bugs
 Three reviews of the release tool found 10, 3 and 5 real issues, and three of the last five came from my own fixes. Breaking each safeguard on purpose showed which ones my tests didn't cover, but only for failures I had already thought of.
+
+### 2026-12 — GitHub's release queue keeps the last to arrive, not the newest commit
+I assumed a waiting run gives way to a newer commit. GitHub keeps only the last run to join a concurrency group, so an older commit whose tests finish late can push out a newer release. I now use `queue: max` and let `release.py` skip older commits.
+
+### 2026-12 — Cancelling a GitHub run leaves 10 seconds to clean up
+GitHub kills a cancelled step after 10 seconds, too soon for my rollback to finish, and Google Cloud may still complete a change it had already accepted. The workflow now waits a minute before checking, and I run `release` again even if it says healthy.
+
+### 2026-12 — A linter won't notice a wrong action pin
+The version pins for `actions/checkout` and `google-github-actions/auth` were swapped, and `actionlint` and CI both passed because neither looks them up. I now check each pinned commit against its release tag with `gh api`.

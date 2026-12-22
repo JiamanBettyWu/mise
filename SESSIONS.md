@@ -11,6 +11,28 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-21 (night) — First real daily release, and the GitHub release workflow (PR 2 of 3 for #181)
+
+**The first supervised release worked.** `release.py release` moved `mise-daily` from the Dec 16 image (`sha256:4f46fb158176…`) to commit `55762d1`, build `dc15f919-b5e4-418a-b910-be74fa1600be`, digest `sha256:b480cf6ea38a…`. It took under two minutes and sent no email. The check in the new `mise-daily-candidate` job passed for the email preview, Supabase, weather, Anthropic, calendar and Gmail login. A separate look at Google Cloud confirmed send mode, the 07:30 schedule, `production` on the new image and `production-previous` on the old one. This settles the open question from 2026-12-21 (later): changing the image left the other job settings alone. Compared with the old image's commit `440d4b2`, only `backend/services/image.py`, `deploy/daily/build.yaml` and `jobs/daily_outfit.py` differ. Rollback did not run, so it is still unproven on real Google Cloud.
+
+**The workflow.** [PR #185](https://github.com/JiamanBettyWu/mise/pull/185) merged as `d18f8f6`. `.github/workflows/release-daily.yml` runs `release.py release` for the commit that `Tests` passed on, and can be started by hand with `plan`, `verify` or `release`. `deploy/daily/github-access.sh` will create the `mise-releaser` account and a login for this one workflow on main. **It has not been run.** `release.py` now writes the commit, build ID, digest and log links to the run page.
+
+**Decisions.**
+- Automatic releases need the repository variable `DAILY_RELEASES` set to `on`. Without that switch, merging the PR would have started the first real release unattended.
+- The project ID and number will be GitHub secrets, because Actions logs are public. Neither is in the repo today. Log links leave the project out.
+- The releaser gets custom roles and access per job. The built-in roles would also let it delete the live image or run `mise-daily`, which sends email. It must never act as the default compute account, which is a project editor. It can still put any image on `mise-daily`, so pushing to main amounts to control of the email.
+- A release deferred between 07:00 and 08:59 Eastern gets a warning and no retry. PR 3's detector covers it.
+
+**Review.** An advisor pass before the push caught two swapped action pins that would have failed every run. `/code-review high` then found three issues, all fixed in `2bf129c`: a forced rollback undone by the next merge, an older commit replacing a newer one in the queue, and a health check that ran too soon after a cancel. Those fixes had no further review. See the three newest December entries in [LEARNINGS.md](LEARNINGS.md).
+
+**Validation.** Offline suite 413 passed, 1 skipped. CI passed on the PR and on main. The setup script ran only against a fake `gcloud` (fresh, rerun, missing candidate job). After the merge, the workflow [started and was skipped](https://github.com/JiamanBettyWu/mise/actions/runs/50968160841) with the switch off, and `plan` said it would skip `d18f8f6` because no daily inputs changed. `actionlint` rejects `queue: max`, but GitHub's docs list it and GitHub accepted the file. Queueing itself has not been seen working.
+
+**Still unproven.** The full morning email on the new image, the releaser's permissions (taken from docs and gcloud's source), the login from an automatic run, and rollback. A skipped run does not test the permissions to build and switch, so the switch stays off until a run started from GitHub says `Released`.
+
+We ended with a walkthrough of triggers, accounts, images and containers, saved as a research-wiki session note.
+
+---
+
 ## 2026-12-21 (later) — Daily email release tool, PR 1 of 3 for #181
 
 [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) merged as `d18280e`. It is part of [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open. `deploy/daily/release.py` replaces `build.sh` with four commands: `plan` and `verify` (read-only), `release` and `build`. A release builds a commit on main, checks it in a separate `mise-daily-candidate` job, changes only the image on `mise-daily`, verifies, and restores the old image and tags on failure. `deploy/daily/inputs.txt` is the one list of files that go into the image and count as a daily change. `deploy.sh` stays for config changes and first setup, because it leaves the live job in check mode.
@@ -430,6 +452,7 @@ Two redesign follow-ups shipped back-to-back.
 A compressed index of what shipped, grouped by session (newest first). Full
 narrative for each is in the dated entries above.
 
+- **2026-12-21 (night)** — [PR #185](https://github.com/JiamanBettyWu/mise/pull/185) added the GitHub release workflow, off by default, and the Google Cloud access script. PR 2 of 3 for [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21 (later)** — [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added the daily email release tool with candidate check and rollback. PR 1 of 3 for [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21** — [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared instructions and moved implementation details into guides. No linked Mise issue.
 - **2026-12-20** — [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) protects the deployed daily image from cleanup.

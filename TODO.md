@@ -16,12 +16,13 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 **Shipped 2026-12-21**
 
-- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 1 of 3) → [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added `deploy/daily/release.py` with a candidate check, verification and rollback. Merging it did not deploy the daily email. The live image is still the Dec 16 build.
-- [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared agent instructions and linked the technical guides. Baton now injects context once in both hosts.
-- [PR #182](https://github.com/JiamanBettyWu/mise/pull/182) follow-up passed. The scheduled email arrived with both feedback buttons and four refinement links.
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 2 of 3) → [PR #185](https://github.com/JiamanBettyWu/mise/pull/185) added a GitHub workflow that releases the daily email after CI. It is off until `DAILY_RELEASES` is `on`, and its Google Cloud access isn't set up yet.
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 1 of 3) → [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added `deploy/daily/release.py`. The first supervised release put `55762d1` live that night.
+- [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared agent instructions and linked the technical guides.
 
 **Open manual follow-ups**
 
+- Check that the Dec 22 07:30 email arrives with its buttons and links. It is the first full run of the new image. If it is missing or wrong, see [Recovery](deploy/daily/README.md#recovery).
 - Click a refinement link (#144) and check the landing page and history row (see below).
 - After one week, check Cloud costs excluding trial credits. Review billing before the March 17 trial expiry.
 - Check Monday’s inference run (#178/#149) for `wrote N, removed M prior`, the first `inference_runs` row and the Profile empty-state outcome.
@@ -39,12 +40,14 @@ See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for enviro
 
 - **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
 - **Journal link** — the Issues link in the `SESSIONS.md` header still points to `wardrobe-ai`. Confirm switching it to `mise`.
-- **First real release is unproven** — build, switch and rollback in `release.py` have only run against a fake Google Cloud. If `gcloud run jobs update --image` changes any other job field, a good release rolls back and may wrongly report `ROLLBACK INCOMPLETE`.
+- **Rollback is unproven on real Google Cloud.** The first release succeeded, so it never ran. PR 3 rehearses it.
+- **Pushing to main will control the daily email** once the workflow has access. Confirm two-factor login is on for the GitHub account.
 
 ## Next time I sit down, pick one
 
-1. **Supervised daily release, then PR 2 of #181.** Outside 07:00–09:00 Eastern, from an updated `main`, set `GCP_PROJECT` and run `python3 deploy/daily/release.py plan`, then `release`, then `verify`.
-   It creates `mise-daily-candidate` and updates the live job. Agents need Betty's OK first. Then start the GitHub workflow and Google Cloud setup script. Notes for PR 2 are in [SESSIONS.md](SESSIONS.md) 2026-12-21 (later).
+1. **Turn on GitHub releases for #181.** After a good Dec 22 email, follow [Set up access](deploy/daily/README.md#set-up-access) from step 2.
+   Agents need Betty's OK before running `github-access.sh`. Keep `DAILY_RELEASES` off until a run started from GitHub says `Released`.
+   Then PR 3: missed-release detector and failure demos on a rehearsal job, never on `mise-daily`.
 2. **Check a refinement (#144/#145/#154).** Confirm the revised outfit appears, `item_ids` changed, the verdict cleared and `config.refined` is true.
    Look for `outfit_refine_route` and `outfit_refine` in `llm_usage`. Check web turn 2+ for cache reads.
 3. **Re-run the overdue diversity report** using the [README command](README.md#diagnostics--evals-run-from-the-repo-root).
