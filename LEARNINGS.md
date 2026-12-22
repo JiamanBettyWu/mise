@@ -175,3 +175,11 @@ GitHub kills a cancelled step after 10 seconds, too soon for my rollback to fini
 
 ### 2026-12 — A linter won't notice a wrong action pin
 The version pins for `actions/checkout` and `google-github-actions/auth` were swapped, and `actionlint` and CI both passed because neither looks them up. I now check each pinned commit against its release tag with `gh api`.
+
+### 2026-12 — New Google Cloud access takes a few minutes to work
+I ran `github-access.sh`, started `plan` and `verify` less than a minute later, and both failed with a 403 on `iam.serviceAccounts.getAccessToken`. The setup was fine and the same runs passed about four minutes after the grant.
+I now wait a few minutes and rerun before changing any permissions.
+
+### 2026-12 — `gcloud run jobs executions list` doesn't show the newest runs first
+`--limit=3` showed me three failed runs from Dec 18-20 and left out that morning's successful one, so a healthy job looked broken.
+I now add `--sort-by=~metadata.creationTimestamp` before trusting a short list.

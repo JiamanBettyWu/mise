@@ -11,6 +11,28 @@ non-obvious gotchas see [LEARNINGS.md](LEARNINGS.md).
 
 ---
 
+## 2026-12-22 — GitHub can release the daily email, and photos wrap into rows (#181)
+
+**The first full morning on the new image worked.** `mise-daily-llwht` ran at 07:30 Eastern, sent one outfit and finished in 56 seconds. Betty confirmed the email arrived and its buttons open correctly. This settles the "full morning email" item from 2026-12-21 (night).
+
+**GitHub access is set up.** Betty confirmed two-factor login on the GitHub account, then approved running `deploy/daily/github-access.sh` on `mise-wardrobe`. It created `mise-releaser`, three custom roles and the `github` login pool. Reading the rules back showed that the releaser can update both jobs but run only `mise-daily-candidate`, and that only `release-daily.yml` on main can log in. `GCP_PROJECT` and `GCP_PROJECT_NUMBER` are saved as GitHub secrets. The first [plan](https://github.com/JiamanBettyWu/mise/actions/runs/51107887055) and [verify](https://github.com/JiamanBettyWu/mise/actions/runs/51107893106) failed with a 403 because they started too soon. The reruns passed with nothing changed (see [LEARNINGS.md](LEARNINGS.md)).
+
+**The change used to test it.** A real release needs a change to a file in `deploy/daily/inputs.txt`. Betty picked a real annoyance over an invented change: the email put every item in one table row, so five photos were squeezed on a phone. [PR #186](https://github.com/JiamanBettyWu/mise/pull/186) merged as `23c4774`. Photos now wrap at three per row, or two per row for 1, 2 or 4 items. It stays a plain table because email clients don't reliably support flex or grid. The fallback idea, a weather emoji, wasn't needed. The runbook now says to wait a few minutes after the access script.
+
+**The first release run entirely from GitHub.** `Tests` passed on `23c4774`, `plan` said `Would release`, and the [release run](https://github.com/JiamanBettyWu/mise/actions/runs/51114114140) took about two minutes: build `70fd05b9-a08f-43e6-b2c5-2e2e0dc560a4`, digest `sha256:93ec85ac3fff…`. A separate `verify` from the Mac agreed. The job is still in send mode, the schedule is on and no email went out. This proves the releaser can build, check and switch.
+
+**Decisions.**
+- `DAILY_RELEASES` stays unset until the Dec 23 email looks right, because that is the first email from an image GitHub built and released.
+- Betty deleted the GitHub secret `CLAUDE_CODE_OAUTH_TOKEN`. No workflow used it. That removed GitHub's copy only, so the token itself may still work.
+
+**Follow-ups closed.** The Dec 21 weekly inference run logged `wrote 6, removed 7 prior`, and `inference_runs` has rows for Dec 7, 14 and 21, all `inferred` (#178/#149). The Profile empty state wasn't checked, since patterns exist. Scheduled jobs use CPython 3.11.18. The old follow-up expected 3.11.17, but `backend/.python-version` pins only `3.11`, so a newer patch version is correct (#171).
+
+**Validation.** Offline suite 420 passed, 1 skipped. `/code-review` on the PR had no important findings. The layout was compared in Chrome at phone and desktop widths using real wardrobe photos.
+
+**Still unproven.** The new layout in Gmail, rollback on real Google Cloud, a release started automatically by `Tests`, and queueing.
+
+---
+
 ## 2026-12-21 (night) — First real daily release, and the GitHub release workflow (PR 2 of 3 for #181)
 
 **The first supervised release worked.** `release.py release` moved `mise-daily` from the Dec 16 image (`sha256:4f46fb158176…`) to commit `55762d1`, build `dc15f919-b5e4-418a-b910-be74fa1600be`, digest `sha256:b480cf6ea38a…`. It took under two minutes and sent no email. The check in the new `mise-daily-candidate` job passed for the email preview, Supabase, weather, Anthropic, calendar and Gmail login. A separate look at Google Cloud confirmed send mode, the 07:30 schedule, `production` on the new image and `production-previous` on the old one. This settles the open question from 2026-12-21 (later): changing the image left the other job settings alone. Compared with the old image's commit `440d4b2`, only `backend/services/image.py`, `deploy/daily/build.yaml` and `jobs/daily_outfit.py` differ. Rollback did not run, so it is still unproven on real Google Cloud.
@@ -452,6 +474,7 @@ Two redesign follow-ups shipped back-to-back.
 A compressed index of what shipped, grouped by session (newest first). Full
 narrative for each is in the dated entries above.
 
+- **2026-12-22** — [PR #186](https://github.com/JiamanBettyWu/mise/pull/186) wraps outfit photos into rows in the daily email. It was the first change released from GitHub. Part of [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21 (night)** — [PR #185](https://github.com/JiamanBettyWu/mise/pull/185) added the GitHub release workflow, off by default, and the Google Cloud access script. PR 2 of 3 for [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21 (later)** — [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added the daily email release tool with candidate check and rollback. PR 1 of 3 for [#181](https://github.com/JiamanBettyWu/mise/issues/181), which stays open.
 - **2026-12-21** — [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared instructions and moved implementation details into guides. No linked Mise issue.

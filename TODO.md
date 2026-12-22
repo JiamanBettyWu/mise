@@ -14,22 +14,19 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 ## Current state
 
-**Shipped 2026-12-21**
+**Shipped 2026-12-22**
 
-- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 2 of 3) → [PR #185](https://github.com/JiamanBettyWu/mise/pull/185) added a GitHub workflow that releases the daily email after CI. It is off until `DAILY_RELEASES` is `on`, and its Google Cloud access isn't set up yet.
-- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (PR 1 of 3) → [PR #184](https://github.com/JiamanBettyWu/mise/pull/184) added `deploy/daily/release.py`. The first supervised release put `55762d1` live that night.
-- [PR #183](https://github.com/JiamanBettyWu/mise/pull/183) trimmed shared agent instructions and linked the technical guides.
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) → [PR #186](https://github.com/JiamanBettyWu/mise/pull/186) wraps outfit photos into rows in the daily email. GitHub released it to the live job as `23c4774`, the first release run entirely from there.
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (setup, no PR): GitHub can now log in to Google Cloud. Automatic releases are still off until `DAILY_RELEASES` is `on`.
 
 **Open manual follow-ups**
 
-- Check that the Dec 22 07:30 email arrives with its buttons and links. It is the first full run of the new image. If it is missing or wrong, see [Recovery](deploy/daily/README.md#recovery).
+- Check that the Dec 23 07:30 email arrives and the photos look right in Gmail on a phone. Outfits with three items or fewer look almost the same as before. If it is wrong, see [Recovery](deploy/daily/README.md#recovery).
 - Click a refinement link (#144) and check the landing page and history row (see below).
 - After one week, check Cloud costs excluding trial credits. Review billing before the March 17 trial expiry.
-- Check Monday’s inference run (#178/#149) for `wrote N, removed M prior`, the first `inference_runs` row and the Profile empty-state outcome.
-- Check the next scheduled install for `Using CPython 3.11.17` (#171).
 - Watch the first Render Anthropic call after #176 for a TLS error specific to Anthropic. The SDK now uses the OS trust store.
 - In Render (#167), remove unused `GMAIL_SENDER`, `GMAIL_APP_PASSWORD` and `EMAIL_RECIPIENT` if set. Confirm `SERPAPI_API_KEY` is set.
-- After #150’s secret-safe logging fix deploys, rotate SerpAPI, OpenWeatherMap and the Google Calendar secret ICS URL everywhere, including Secret Manager.
+- After #150’s secret-safe logging fix deploys, rotate SerpAPI, OpenWeatherMap and the Google Calendar secret ICS URL everywhere: `.env`, Render, Secret Manager and GitHub secrets (no SerpAPI there). Then turn off the old keys.
 - Re-run the two `mcp_server` product demos after the SerpAPI quota resets (429).
 
 See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for environment rules.
@@ -40,13 +37,15 @@ See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for enviro
 
 - **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
 - **Journal link** — the Issues link in the `SESSIONS.md` header still points to `wardrobe-ai`. Confirm switching it to `mise`.
-- **Rollback is unproven on real Google Cloud.** The first release succeeded, so it never ran. PR 3 rehearses it.
-- **Pushing to main will control the daily email** once the workflow has access. Confirm two-factor login is on for the GitHub account.
+- **Rollback is unproven on real Google Cloud.** Both releases so far succeeded, so it never ran. PR 3 rehearses it.
+- **Pushing to main can now change the daily email**, through the release workflow. Two-factor login is on for the GitHub account.
+- **`CLAUDE_CODE_OAUTH_TOKEN`** was deleted from GitHub, but the token itself may still work. Revoke it in the Claude account settings if nothing else uses it.
+- **Old stash** — `stash@{0}` (`autostash`, Dec 16, from `fix/daily-email-cloud-run`) changes `AGENTS.md`, `LEARNINGS.md` and `docs/daily-email.md`. Check whether it is still needed, then drop it.
+- **`SESSIONS.md` is over 500 lines.** Archive older entries to `sessions/` at the next handoff.
 
 ## Next time I sit down, pick one
 
-1. **Turn on GitHub releases for #181.** After a good Dec 22 email, follow [Set up access](deploy/daily/README.md#set-up-access) from step 2.
-   Agents need Betty's OK before running `github-access.sh`. Keep `DAILY_RELEASES` off until a run started from GitHub says `Released`.
+1. **Turn on automatic releases for #181.** After a good Dec 23 email, run `gh variable set DAILY_RELEASES --body on` and watch the first automatic run.
    Then PR 3: missed-release detector and failure demos on a rehearsal job, never on `mise-daily`.
 2. **Check a refinement (#144/#145/#154).** Confirm the revised outfit appears, `item_ids` changed, the verdict cleared and `config.refined` is true.
    Look for `outfit_refine_route` and `outfit_refine` in `llm_usage`. Check web turn 2+ for cache reads.
@@ -83,7 +82,8 @@ firm up.
   #149's context): all 5 inferred prefs ever produced are `rejected`, several
   likely from #61/#62 UI testing, which blocks re-emergence and keeps weekly
   runs at 0. Today resurrection is a manual DB status flip. File if the empty
-  panel keeps nagging.
+  panel keeps nagging. Update 2026-12-22: the last three runs wrote 5-7 each,
+  so this may no longer matter.
 
 - **Option A multi-photo upload** (select N photos, one item per photo) — sibling
   of [#24](https://github.com/JiamanBettyWu/mise/issues/24)'s B-lite path.
