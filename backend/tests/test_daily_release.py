@@ -223,6 +223,65 @@ def test_failed_build_never_reaches_the_candidate(rel, cloud):
     assert_rolled_back(cloud)
 
 
+@pytest.fixture
+def actions(tmp_path, monkeypatch):
+    """Run as if in GitHub Actions. Returns readers for the run page and outputs."""
+    files = {}
+    for name in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT"):
+        files[name] = tmp_path / name
+        files[name].touch()
+        monkeypatch.setenv(name, str(files[name]))
+    monkeypatch.setenv("GCP_PROJECT", "secret-project")
+    return SimpleNamespace(
+        page=files["GITHUB_STEP_SUMMARY"].read_text,
+        outputs=files["GITHUB_OUTPUT"].read_text,
+    )
+
+
+def test_run_page_ties_commit_build_and_digest_together(rel, cloud, actions):
+    rel.main(["release"])
+    assert f"Released commit {NEW_SHA}, build build-1, {NEW}" in actions.page()
+    assert actions.outputs() == "result=released\n"
+
+
+def test_run_page_says_a_release_was_skipped(rel, cloud, actions, monkeypatch):
+    monkeypatch.setattr(rel, "skip_reason", lambda deployed, sha: "older")
+    rel.main(["release"])
+    assert "Skipping bbbbbbb: older" in actions.page()
+    assert actions.outputs() == "result=skipped\n"
+
+
+@pytest.mark.parametrize("opens", ["before the build", "during the check"])
+def test_deferred_release_can_be_flagged(rel, cloud, actions, monkeypatch, opens):
+    answers = iter([True] if opens == "before the build" else [False, True])
+    monkeypatch.setattr(rel, "in_send_window", lambda: next(answers))
+    rel.main(["release"])
+    assert actions.outputs() == "result=deferred\n"
+
+
+@pytest.mark.parametrize(
+    "broken, link",
+    [
+        ("build", "/cloud-build/builds;region=us-east1/build-1"),
+        ("check", f"/run/jobs/details/us-east1/{CANDIDATE}/executions"),
+    ],
+)
+def test_failure_links_to_its_log(rel, cloud, actions, capsys, broken, link):
+    if broken == "build":
+        cloud.build_status = "FAILURE"
+    else:
+        cloud.hooks["run jobs execute "] = fail()
+    with pytest.raises(SystemExit) as stopped:
+        rel.main(["release"])
+    assert stopped.value.code == 1
+    assert "FAILED: " in capsys.readouterr().err
+    failure = actions.page().split("FAILED: ")[1]
+    assert f"https://console.cloud.google.com{link}" in failure
+    # The page is public.
+    assert "secret-project" not in actions.page()
+    assert actions.outputs() == "result=failed\n"
+
+
 def test_retry_reuses_the_image_already_built(rel, cloud):
     cloud.images[NEW] = ["build-1", f"git-{NEW_SHA}"]
     assert rel.release(cloud.target) == "released"

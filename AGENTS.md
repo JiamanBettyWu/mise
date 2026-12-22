@@ -82,8 +82,11 @@ Read the relevant service and guide before changing a flow.
   [render.yaml](render.yaml). Render ignores that file.
   Apply required database migrations before deployment.
 - Cloud Scheduler invokes [Cloud Run](deploy/daily/README.md) at 07:30
-  America/New_York. **Daily changes require an explicit image rebuild and
-  redeploy.** Keep the GitHub daily workflow disabled for rollback.
+  America/New_York. **Merging does not update the daily email by itself.**
+  With the repository variable `DAILY_RELEASES` set to `on`, the
+  [release workflow](.github/workflows/release-daily.yml) releases daily changes
+  after CI passes on main. Otherwise run `deploy/daily/release.py release`.
+  Keep the GitHub daily workflow (`daily-outfit.yml`) disabled for rollback.
   Read daily logs with `gcloud run jobs logs read mise-daily --region=us-east1`.
   Weekly inference and photo cleanup run on GitHub Actions
   (`gh run view <id> --log`).

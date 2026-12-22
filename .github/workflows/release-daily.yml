@@ -1,0 +1,79 @@
+name: Release daily email
+
+# Setup, the on/off switch and recovery: deploy/daily/README.md
+on:
+  # Runs from the file on main, after Tests finishes there. The branch filter
+  # also matches a fork's main, so the job checks where the run came from.
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  # Google Cloud refuses this workflow from any branch but main.
+  workflow_dispatch:
+    inputs:
+      command:
+        description: plan and verify are read-only. release can change production.
+        type: choice
+        options: [plan, verify, release]
+        default: plan
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.DAILY_RELEASES == 'on' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # Longer than a slow build, check and rollback, so it can't cut one short.
+    timeout-minutes: 60
+    # One at a time, and all of them wait their turn. By default GitHub keeps only the
+    # last to arrive, which can be an older commit. release.py skips older commits.
+    concurrency:
+      group: release-daily
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      id-token: write # Exchanged for a short-lived Google Cloud login.
+    env:
+      GCP_PROJECT: ${{ secrets.GCP_PROJECT }}
+      # The commit that Tests passed on, which may not be the latest main.
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      COMMAND: ${{ inputs.command || 'release' }}
+    steps:
+      # Pinned to commits, because this job can change production.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          fetch-depth: 0 # release.py compares with the deployed commit.
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/${{ secrets.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/release-daily
+          service_account: mise-releaser@${{ secrets.GCP_PROJECT }}.iam.gserviceaccount.com
+
+      - name: Run release.py
+        id: release
+        # exec, so that cancelling the run signals release.py and not the shell.
+        run: exec python3 deploy/daily/release.py "$COMMAND" --commit "$COMMIT"
+
+      - name: Flag a deferred release
+        if: steps.release.outputs.result == 'deferred'
+        run: echo "::warning::Not released, the send window is open. Run this workflow with 'release' after 09:00 Eastern."
+
+      # GitHub kills a cancelled step after 10 seconds, too soon for a rollback. Google
+      # Cloud may still finish a change it had accepted, so wait before looking.
+      - name: Warn about a cancelled release
+        if: cancelled() && env.COMMAND == 'release' && steps.release.outcome != 'skipped'
+        run: |
+          echo "::warning::Cancelled partway. Run this workflow with 'release' again, even if the check below says healthy."
+          sleep 60
+
+      - name: Check what production was left as
+        if: (failure() || cancelled()) && env.COMMAND == 'release' && steps.release.outcome != 'skipped'
+        run: python3 deploy/daily/release.py verify

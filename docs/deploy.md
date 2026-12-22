@@ -157,7 +157,7 @@ Render will auto-redeploy.
 ## 8. Scheduled jobs
 
 Cloud Scheduler starts the daily email on Cloud Run. Follow the
-[deployment guide](../deploy/daily/README.md) to rebuild after code changes.
+[deployment guide](../deploy/daily/README.md) to release code changes.
 Weekly preference inference and the nightly orphaned-photo sweep still run
 on GitHub Actions. Their credentials are listed in [daily email setup](daily-email.md).
 
