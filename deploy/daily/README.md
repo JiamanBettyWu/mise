@@ -57,6 +57,49 @@ Releases are deferred from 07:00 to 08:59 Eastern and refused if the job is
 paused or in check mode. The candidate check does not generate an outfit, so it
 cannot catch a bad prompt.
 
+## Releases from GitHub
+
+The [release workflow](../../.github/workflows/release-daily.yml) runs the same
+`release.py release` after `Tests` passes on main, for the commit that was tested.
+The run page shows the commit, build ID and digest, or why nothing was released.
+A failed release fails the run and links to its Google Cloud log.
+
+**On/off switch.** Automatic releases need the repository variable
+`DAILY_RELEASES` to be `on`. Turn them off before changing the config by hand.
+
+```sh
+gh variable set DAILY_RELEASES --body on   # or off
+```
+
+**By hand.** `gh workflow run release-daily.yml -f command=plan` works with the
+switch off. `verify` and `release` work too. `release` takes the latest main, so
+check that `Tests` passed on it.
+
+**Deferred releases are not retried.** A merge between 07:00 and 08:59 Eastern shows
+a warning on the run. Run `release` after 09:00, or let the next merge pick it up.
+
+**Avoid cancelling a run that is switching images.** GitHub kills it after 10
+seconds, before a rollback can finish. The run then reports what `verify` found.
+Run `release` again to finish the switch.
+
+### Set up access
+
+The workflow logs in as `mise-releaser` with Workload Identity Federation: GitHub
+vouches for the run and Google Cloud returns a short-lived login, so no key is
+stored. Only this workflow on main is accepted.
+
+1. Run `release.py release` by hand once. It creates `mise-daily-candidate`, and
+   access is granted per job.
+2. Run `bash deploy/daily/github-access.sh` as the project owner. It can be rerun.
+   Then run the two `gh secret set` commands it prints.
+3. Run the workflow by hand with `plan`, then `verify`, then `release`.
+4. Set `DAILY_RELEASES` to `on`.
+
+`mise-releaser` can't delete images, or run `mise-daily` directly. It can still put
+any image on that job, and that image can read the daily config and send email. So
+whoever can push to main can too. Never let it act as the default compute account,
+which can edit the whole project.
+
 ## Change the config or set up the job
 
 `deploy.sh` leaves the live job in check mode, so use it only here.

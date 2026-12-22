@@ -33,6 +33,7 @@ SECRET = "mise-daily-config"
 TRIGGER = "mise-daily"  # Rehearsals check this one too, so they need no trigger.
 SCHEDULE = ("30 7 * * *", "America/New_York")
 BUILD_TIMEOUT_S = 15 * 60
+CONSOLE = "https://console.cloud.google.com"
 
 
 class ReleaseError(Exception):
@@ -59,6 +60,25 @@ class Target:
     @property
     def image(self):
         return f"{REGION}-docker.pkg.dev/{self.project}/mise-daily/outfit"
+
+
+def report(text, result=None, stream=None):
+    """Print, and in GitHub Actions also add to the run page and set `result`."""
+    print(text, file=stream, flush=True)
+    summary, output = (
+        os.environ.get(name) for name in ("GITHUB_STEP_SUMMARY", "GITHUB_OUTPUT")
+    )
+    if summary:
+        with open(summary, "a") as file:
+            file.write(f"{text}\n\n")
+    if result and output:
+        with open(output, "a") as file:
+            file.write(f"result={result}\n")
+
+
+def build_log(build_id):
+    # No project in the link: Actions logs are public and it isn't.
+    return f"{CONSOLE}/cloud-build/builds;region={REGION}/{build_id}"
 
 
 def run(*args, ok=(0,), timeout=None):
@@ -184,6 +204,13 @@ def commit_for(images, digest):
     if len(shas) > 1:
         raise ReleaseError(f"{digest} is tagged with several commits: {shas}")
     return shas[0] if shas else None
+
+
+def build_for(images, digest):
+    """The build ID tag, which is the one that is neither a commit nor a role."""
+    others = ("git-", "production")
+    ids = [tag for tag in images[digest] if not tag.startswith(others)]
+    return ids[0] if ids else "not recorded"
 
 
 def add_tag(target, digest, tag):
@@ -371,7 +398,8 @@ def build(target, sha):
             f"--substitutions=_PYTHON_VERSION={python},_GIT_SHA={sha}",
         )
     build_id = submitted["id"]
-    print(f"Cloud Build {build_id} started for {sha[:7]}")
+    log = build_log(build_id)
+    report(f"Cloud Build {build_id} started for {sha[:7]}: {log}")
     deadline = time.monotonic() + BUILD_TIMEOUT_S
     while True:
         status = gcloud_json(
@@ -380,9 +408,13 @@ def build(target, sha):
         if status == "SUCCESS":
             break
         if status not in ("PENDING", "QUEUED", "WORKING"):
-            raise ReleaseError(f"Build {build_id}: {status}. Production is unchanged.")
+            raise ReleaseError(
+                f"Build {build_id}: {status}. Production is unchanged. Log: {log}"
+            )
         if time.monotonic() > deadline:
-            raise ReleaseError(f"Build {build_id} timed out. Production is unchanged.")
+            raise ReleaseError(
+                f"Build {build_id} timed out. Production is unchanged. Log: {log}"
+            )
         time.sleep(5)
     images = registry(target)
     digest = digest_for(images, tag)
@@ -413,7 +445,8 @@ def check_candidate(target, digest, version):
         )
     except ReleaseError as error:
         raise ReleaseError(
-            f"Candidate check failed. Production is unchanged. {error}"
+            f"Candidate check failed. Production is unchanged. Log: {CONSOLE}/run/"
+            f"jobs/details/{REGION}/{target.candidate}/executions {error}"
         ) from error
     # An overlapping release could have put its own image in the candidate job.
     runs = gcloud_json(
@@ -528,7 +561,7 @@ def release(target, ref=None, force=False):
     if not force:
         sha, reason = next_step(target, sha, old_digest, images)
         if reason:
-            print(f"Skipping {sha[:7]}: {reason}")
+            report(f"Skipping {sha[:7]}: {reason}", "skipped")
             return "skipped"
     # A paused or check-mode job was left that way by someone. Don't build on it.
     if problems := delivery_problems(target, spec):
@@ -537,15 +570,17 @@ def release(target, ref=None, force=False):
             f"{'; '.join(problems)}"
         )
     if in_send_window():
-        print("Deferred: no releases from 07:00 to 08:59 Eastern")
+        report("Deferred: no releases from 07:00 to 08:59 Eastern", "deferred")
         return "deferred"
     if not old_digest:
         print("Warning: the live image is missing, so a failure can't be rolled back")
     digest = build(target, sha)
+    # Read before switching: a failed lookup must not follow a good release.
+    build_id = build_for(registry(target), digest)
     check_candidate(target, digest, secret_version(spec))
     # The build and check take minutes, so look again right before switching.
     if in_send_window():
-        print("Deferred: the 07:00 to 08:59 Eastern send window opened")
+        report("Deferred: the 07:00 to 08:59 Eastern send window opened", "deferred")
         return "deferred"
     if describe_job(target) != spec:
         raise ReleaseError(
@@ -557,7 +592,7 @@ def release(target, ref=None, force=False):
         )
     old_sha = commit_for(images, old_digest)
     switch(target, digest, sha, old_digest, old_sha, without_image(spec))
-    print(f"Released {sha[:7]} as {digest}")
+    report(f"Released commit {sha}, build {build_id}, {digest}", "released")
     return "released"
 
 
@@ -617,7 +652,8 @@ def main(argv=None):
         else:
             verify(target)
     except ReleaseError as error:
-        raise SystemExit(f"FAILED: {error}")
+        report(f"FAILED: {error}", "failed", sys.stderr)
+        raise SystemExit(1) from error
 
 
 if __name__ == "__main__":
