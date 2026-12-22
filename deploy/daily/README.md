@@ -79,8 +79,9 @@ check that `Tests` passed on it.
 a warning on the run. Run `release` after 09:00, or let the next merge pick it up.
 
 **Avoid cancelling a run that is switching images.** GitHub kills it after 10
-seconds, before a rollback can finish. The run then reports what `verify` found.
-Run `release` again to finish the switch.
+seconds, before a rollback can finish. The run then waits a minute and reports what
+`verify` found. Run `release` again even if it says healthy, because Google Cloud may
+still finish a change it had accepted.
 
 ### Set up access
 
@@ -130,13 +131,24 @@ which can edit the whole project.
 
 ## Recovery
 
+**Before going back to an older image, turn automatic releases off.** Otherwise the
+next merge to main, even a docs-only one, releases the bad code again. Wait for
+running and queued releases to finish. Turn them on again only once the bad commit is
+reverted on main.
+
+```sh
+gh variable set DAILY_RELEASES --body off
+gh run list --workflow release-daily.yml
+```
+
 **A bad release that passed its checks**, such as a poor prompt: revert the commit
-on main and release that. To go back sooner, run
+on main and release that. To go back sooner, turn automatic releases off, then run
 `python3 deploy/daily/release.py release --commit GOOD_SHA --force`. It rebuilds the
 image if cleanup has deleted it. The next release from main replaces it. For commits
 from before `inputs.txt` existed, use the `production-previous` commands below.
 
-**`ROLLBACK INCOMPLETE`**: the message lists what is wrong. Point the job at the
+**`ROLLBACK INCOMPLETE`**: the message lists what is wrong. Turn automatic releases
+off as above. Point the job at the
 `production-previous` image, move the `production` tag to it, then run `verify`.
 
 ```sh

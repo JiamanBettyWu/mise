@@ -30,11 +30,12 @@ jobs:
     runs-on: ubuntu-latest
     # Longer than a slow build, check and rollback, so it can't cut one short.
     timeout-minutes: 60
-    # One release at a time. A waiting one gives way to a newer one. The read-only
-    # commands get a group of their own, so they never push out a release.
+    # One at a time, and all of them wait their turn. By default GitHub keeps only the
+    # last to arrive, which can be an older commit. release.py skips older commits.
     concurrency:
-      group: release-daily${{ inputs.command && inputs.command != 'release' && github.run_id || '' }}
+      group: release-daily
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       id-token: write # Exchanged for a short-lived Google Cloud login.
@@ -65,7 +66,14 @@ jobs:
         if: steps.release.outputs.result == 'deferred'
         run: echo "::warning::Not released, the send window is open. Run this workflow with 'release' after 09:00 Eastern."
 
-      # GitHub kills a cancelled step after 10 seconds, too soon for a rollback.
+      # GitHub kills a cancelled step after 10 seconds, too soon for a rollback. Google
+      # Cloud may still finish a change it had accepted, so wait before looking.
+      - name: Warn about a cancelled release
+        if: cancelled() && env.COMMAND == 'release' && steps.release.outcome != 'skipped'
+        run: |
+          echo "::warning::Cancelled partway. Run this workflow with 'release' again, even if the check below says healthy."
+          sleep 60
+
       - name: Check what production was left as
         if: (failure() || cancelled()) && env.COMMAND == 'release' && steps.release.outcome != 'skipped'
         run: python3 deploy/daily/release.py verify
