@@ -206,9 +206,9 @@ def commit_for(images, digest):
     return shas[0] if shas else None
 
 
-def build_for(images, digest):
+def build_for(target, images, digest):
     """The build ID tag, which is the one that is neither a commit nor a role."""
-    others = ("git-", "production")
+    others = ("git-", target.tag)
     ids = [tag for tag in images[digest] if not tag.startswith(others)]
     return ids[0] if ids else "not recorded"
 
@@ -576,7 +576,7 @@ def release(target, ref=None, force=False):
         print("Warning: the live image is missing, so a failure can't be rolled back")
     digest = build(target, sha)
     # Read before switching: a failed lookup must not follow a good release.
-    build_id = build_for(registry(target), digest)
+    build_id = build_for(target, registry(target), digest)
     check_candidate(target, digest, secret_version(spec))
     # The build and check take minutes, so look again right before switching.
     if in_send_window():

@@ -91,9 +91,13 @@ stored. Only this workflow on main is accepted.
 1. Run `release.py release` by hand once. It creates `mise-daily-candidate`, and
    access is granted per job.
 2. Run `bash deploy/daily/github-access.sh` as the project owner. It can be rerun.
-   Then run the two `gh secret set` commands it prints.
-3. Run the workflow by hand with `plan`, then `verify`, then `release`.
-4. Set `DAILY_RELEASES` to `on`.
+   Then run the two `gh secret set` commands it prints. Keep both values as secrets,
+   not variables: Actions logs are public and gcloud errors can contain them.
+3. Run the workflow by hand with `plan`, then `verify`. This proves only the login
+   and the read permissions.
+4. After the next change to a daily input, run it with `release` and wait for a run
+   that says `Released`. A skipped run doesn't test the permissions to build and switch.
+5. Set `DAILY_RELEASES` to `on` and watch the first automatic run.
 
 `mise-releaser` can't delete images, or run `mise-daily` directly. It can still put
 any image on that job, and that image can read the daily config and send email. So
