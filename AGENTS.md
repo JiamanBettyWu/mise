@@ -123,3 +123,10 @@ Read the relevant service and guide before changing a flow.
 - Propose non-obvious lessons before writing handoff files. Only append
   confirmed entries to `LEARNINGS.md`, in chronological order, using two
   informal first-person lines per entry.
+- After committing the handoff on `main`, push it. This overrides Baton's
+  “Do not push” rule. If other unpushed commits would go with it, list them and
+  ask first. Never force-push.
+- Then delete stale local branches. A branch is stale only if its PR is merged and
+  its tip is the PR's final commit (`headRefOid` in `gh pr list --state merged`).
+  These need `git branch -D`, because squash merges make `-d` refuse. List any
+  other leftover branches and stashes, and leave them alone.
