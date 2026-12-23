@@ -77,8 +77,13 @@ gh variable set DAILY_RELEASES --body on   # or off
 switch off. `verify` and `release` work too. `release` takes the latest main, so
 check that `Tests` passed on it.
 
-**Deferred releases are not retried.** A merge between 07:00 and 08:59 Eastern shows
-a warning on the run. Run `release` after 09:00, or let the next merge pick it up.
+**Deferred releases are not retried.** A merge between 07:00 and 08:59 Eastern fails
+the run, so that GitHub reports it. Nothing is broken. Run `release` after 09:00, or
+let the next merge pick it up.
+
+**Nothing watches for a release that never started**, for example because the workflow
+is disabled. Run `plan` to see if main has unreleased changes. The next release
+includes them.
 
 **Avoid cancelling a run that is switching images.** GitHub kills it after 10
 seconds, before a rollback can finish. The run then waits a minute and reports what
@@ -107,6 +112,26 @@ stored. Only this workflow on main is accepted.
 any image on that job, and that image can read the daily config and send email. So
 whoever can push to main can too. Never let it act as the default compute account,
 which can edit the whole project.
+
+## Rehearse a release and its failures
+
+`rehearse.py` runs the real release code in Google Cloud on a separate
+`mise-daily-rehearsal` job. Run it after changing `release.py`, outside the send
+window, as the project owner. The releaser account can't create jobs.
+
+```sh
+python3 deploy/daily/rehearse.py run       # every demo, then clean up
+python3 deploy/daily/rehearse.py cleanup   # after a run that stopped partway
+```
+
+It shows a failed candidate check, a mismatch and a cancellation that both roll back,
+and a successful release. It moves between the live image and `production-previous`,
+so it builds nothing and needs both to exist. At the end it confirms that
+`mise-daily` and its tags are as they were.
+
+The rehearsal job is in send mode with the real config, because `release.py` requires
+both. It can't send: nothing runs it, and without `DAILY_MARKERS_BUCKET` it crashes
+before making an outfit. **Never add that variable to it or to the shared config.**
 
 ## Change the config or set up the job
 

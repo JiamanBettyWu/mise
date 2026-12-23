@@ -124,6 +124,32 @@ def test_publish_only_daily_settings(monkeypatch, calendar):
     publish.assert_called_once()
 
 
+@pytest.mark.parametrize("mode", ["send", "send-on 2026-12-17"])
+def test_job_without_a_marker_bucket_cannot_send(job, monkeypatch, mode):
+    """The release rehearsal's job is in send mode and relies on this."""
+    daily = SimpleNamespace(
+        TZ=ZoneInfo("America/New_York"), main=Mock(), logging=Mock()
+    )
+    monkeypatch.setitem(sys.modules, "daily_outfit", daily)
+    monkeypatch.setattr(Path, "read_text", lambda self: "{}")
+    monkeypatch.setattr(sys, "argv", ["cloud_daily.py", *mode.split()])
+    monkeypatch.setattr(
+        job, "datetime", Mock(now=Mock(return_value=datetime(2026, 12, 17, 7)))
+    )
+    monkeypatch.setattr(job.httpx, "get", MagicMock())
+    monkeypatch.delenv("DAILY_MARKERS_BUCKET", raising=False)
+    with pytest.raises(KeyError, match="DAILY_MARKERS_BUCKET"):
+        job.main()
+    daily.main.assert_not_called()
+
+
+def test_published_config_never_names_the_marker_bucket(monkeypatch):
+    """The job loads the config as environment variables, so it could add one."""
+    path = Path(__file__).resolve().parents[2] / "deploy/daily"
+    monkeypatch.syspath_prepend(str(path))
+    assert "DAILY_MARKERS_BUCKET" not in importlib.import_module("config").KEYS
+
+
 @pytest.fixture
 def services(job, monkeypatch):
     """Every service check() contacts, all working and none of them real."""

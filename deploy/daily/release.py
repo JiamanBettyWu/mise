@@ -208,7 +208,8 @@ def commit_for(images, digest):
 
 def build_for(target, images, digest):
     """The build ID tag, which is the one that is neither a commit nor a role."""
-    others = ("git-", target.tag)
+    # Not target.tag: a rehearsal shares its images with production.
+    others = ("git-", Target.tag)
     ids = [tag for tag in images[digest] if not tag.startswith(others)]
     return ids[0] if ids else "not recorded"
 

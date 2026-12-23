@@ -62,10 +62,6 @@ jobs:
         # exec, so that cancelling the run signals release.py and not the shell.
         run: exec python3 deploy/daily/release.py "$COMMAND" --commit "$COMMIT"
 
-      - name: Flag a deferred release
-        if: steps.release.outputs.result == 'deferred'
-        run: echo "::warning::Not released, the send window is open. Run this workflow with 'release' after 09:00 Eastern."
-
       # GitHub kills a cancelled step after 10 seconds, too soon for a rollback. Google
       # Cloud may still finish a change it had accepted, so wait before looking.
       - name: Warn about a cancelled release
@@ -77,3 +73,11 @@ jobs:
       - name: Check what production was left as
         if: (failure() || cancelled()) && env.COMMAND == 'release' && steps.release.outcome != 'skipped'
         run: python3 deploy/daily/release.py verify
+
+      # Nothing retries it, so fail: GitHub reports failed runs, not warnings. Last,
+      # so that the check above doesn't run for a release that changed nothing.
+      - name: Fail if the release was deferred
+        if: steps.release.outputs.result == 'deferred'
+        run: |
+          echo "::error::Not released, the send window is open. Run this workflow with 'release' after 09:00 Eastern."
+          exit 1
