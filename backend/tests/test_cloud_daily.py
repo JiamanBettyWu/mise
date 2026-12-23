@@ -165,7 +165,10 @@ def calendar_response(monkeypatch, services, answer):
     monkeypatch.setattr(calendar.httpx, "get", get)
 
 
-@pytest.mark.parametrize("answer", [503, 429, httpx.ConnectError("secret-feed")])
+@pytest.mark.parametrize(
+    "answer",
+    [503, 429, httpx.ConnectError("secret-feed"), httpx.ReadTimeout("secret-feed")],
+)
 def test_brief_calendar_outage_only_warns(job, services, monkeypatch, capsys, answer):
     calendar_response(monkeypatch, services, answer)
     job.check(DAILY)
@@ -185,6 +188,21 @@ def test_broken_calendar_link_blocks_a_release(
     with pytest.raises(UpstreamHTTPError):
         job.check(DAILY)
     assert f"(status={status})" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("link", ["webcal://example.org/feed", "example.org/feed"])
+def test_malformed_calendar_link_blocks_a_release(job, services, monkeypatch, link):
+    """Real httpx, which rejects both before connecting to anything."""
+    monkeypatch.setattr(calendar, "todays_events", services.real_calendar)
+    monkeypatch.setenv("CALENDAR_ICS_URL", link)
+    with pytest.raises(UpstreamHTTPError, match="UnsupportedProtocol"):
+        job.check(DAILY)
+
+
+def test_calendar_redirect_loop_blocks_a_release(job, services, monkeypatch):
+    calendar_response(monkeypatch, services, httpx.TooManyRedirects("loop"))
+    with pytest.raises(UpstreamHTTPError):
+        job.check(DAILY)
 
 
 def test_calendar_parsing_bug_blocks_a_release(job, services):

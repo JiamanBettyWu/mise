@@ -80,9 +80,9 @@ def check_calendar(url, tz):
         todays_events(url, tz)
     except UpstreamHTTPError as error:
         print(f"WARNING: {error}")
-        # Any 4xx but "too many requests" means a wrong or reset link, which would
-        # turn calendar modes off for good. Parsing errors block a release too.
-        if error.status and 400 <= error.status < 500 and error.status != 429:
+        # A wrong or reset link would turn calendar modes off for good, so it blocks
+        # a release, and so do parsing errors. A mistyped host looks like an outage.
+        if not error.temporary:
             raise
         print("Carrying on: the email would use all outfit modes")
     else:
