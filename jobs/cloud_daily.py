@@ -71,10 +71,27 @@ def check_email(daily):
     print("Email preview OK: two feedback links and four refinement links")
 
 
+def check_calendar(url, tz):
+    """Let a brief outage pass, since the email falls back to all outfit modes."""
+    from services.calendar import todays_events
+    from services.http_errors import UpstreamHTTPError
+
+    try:
+        todays_events(url, tz)
+    except UpstreamHTTPError as error:
+        print(f"WARNING: {error}")
+        # A wrong or reset link would turn calendar modes off for good, so it blocks
+        # a release, and so do parsing errors. A mistyped host looks like an outage.
+        if not error.temporary:
+            raise
+        print("Carrying on: the email would use all outfit modes")
+    else:
+        print("Calendar OK")
+
+
 def check(daily):
     check_email(daily)
     from db.supabase import client
-    from services.calendar import todays_events
     from services.claude import client as claude
     from services.weather import get_today
 
@@ -85,8 +102,7 @@ def check(daily):
     claude().models.list(limit=1)
     print("Anthropic authentication OK")
     if os.getenv("CALENDAR_ICS_URL"):
-        todays_events(os.environ["CALENDAR_ICS_URL"], daily.TZ)
-        print("Calendar OK")
+        check_calendar(os.environ["CALENDAR_ICS_URL"], daily.TZ)
     else:
         print("Calendar disabled")
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
