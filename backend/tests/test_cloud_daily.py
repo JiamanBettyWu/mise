@@ -5,7 +5,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -119,3 +119,22 @@ def test_publish_only_daily_settings(monkeypatch, calendar):
     with pytest.raises(SystemExit, match="FEEDBACK_SECRET"):
         config["main"]()
     publish.assert_called_once()
+
+
+@pytest.mark.parametrize("mode", ["send", "send-on 2026-12-17"])
+def test_job_without_a_marker_bucket_cannot_send(job, monkeypatch, mode):
+    """The release rehearsal's job is in send mode and relies on this."""
+    daily = SimpleNamespace(
+        TZ=ZoneInfo("America/New_York"), main=Mock(), logging=Mock()
+    )
+    monkeypatch.setitem(sys.modules, "daily_outfit", daily)
+    monkeypatch.setattr(Path, "read_text", lambda self: "{}")
+    monkeypatch.setattr(sys, "argv", ["cloud_daily.py", *mode.split()])
+    monkeypatch.setattr(
+        job, "datetime", Mock(now=Mock(return_value=datetime(2026, 12, 17, 7)))
+    )
+    monkeypatch.setattr(job.httpx, "get", MagicMock())
+    monkeypatch.delenv("DAILY_MARKERS_BUCKET", raising=False)
+    with pytest.raises(KeyError, match="DAILY_MARKERS_BUCKET"):
+        job.main()
+    daily.main.assert_not_called()

@@ -1,0 +1,48 @@
+name: Check for a missed daily release
+
+# Separate from release-daily.yml, with its own login, so that breaking or
+# disabling that workflow can't hide a missed release. Read-only.
+# Setup and what to do when this fails: deploy/daily/README.md
+on:
+  # Evening in New York all year, so a release deferred in the morning is caught
+  # before the next 07:30 email.
+  schedule:
+    - cron: "17 23 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Exchanged for a short-lived Google Cloud login.
+    env:
+      GCP_PROJECT: ${{ secrets.GCP_PROJECT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # release.py compares with the deployed commit.
+          persist-credentials: false
+
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/${{ secrets.GCP_PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github-checks/providers/check-daily-release
+          service_account: mise-release-checker@${{ secrets.GCP_PROJECT }}.iam.gserviceaccount.com
+
+      - name: Look for a missed release
+        id: missed
+        run: python3 deploy/daily/release.py missed
+
+      - name: Say what to do
+        if: failure() && steps.missed.outcome == 'failure'
+        env:
+          SWITCH: ${{ vars.DAILY_RELEASES || 'not set' }}
+        run: |
+          {
+            echo "Automatic releases (\`DAILY_RELEASES\`): $SWITCH"
+            echo
+            echo "Look at the [release runs]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/release-daily.yml) first. If nothing is wrong there, run \`gh workflow run release-daily.yml -f command=release\` outside 07:00 to 08:59 Eastern."
+          } >> "$GITHUB_STEP_SUMMARY"

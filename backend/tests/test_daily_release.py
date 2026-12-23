@@ -685,6 +685,75 @@ def test_only_main_can_be_released(rel, repo):
         rel.resolve_commit("origin/feature")
 
 
+# --- missed releases ---------------------------------------------------------
+
+
+@pytest.fixture
+def deployed(rel, repo, monkeypatch):
+    """Make the live job run a commit of the real repository."""
+    cloud = FakeCloud(rel)
+    monkeypatch.setattr(rel, "gcloud", cloud.gcloud)
+
+    def deploy(sha, tagged=True):
+        cloud.images = {
+            OLD: ["build-0", f"git-{sha}", *(["production"] if tagged else [])]
+        }
+        return cloud.target
+
+    return deploy
+
+
+def minutes_after(rel, sha, minutes):
+    return int(rel.git("log", "-1", "--format=%ct", sha).stdout) + minutes * 60
+
+
+def test_unreleased_change_is_missed_after_a_while(rel, repo, deployed, actions):
+    target = deployed(repo.first)
+    rel.missed(target, now=minutes_after(rel, repo.prompt, 89))
+    assert actions.outputs() == "result=pending\n"
+    with pytest.raises(rel.ReleaseError, match=f"{repo.prompt[:7]} reached main 1.5"):
+        rel.missed(target, now=minutes_after(rel, repo.prompt, 90))
+
+
+def test_docs_only_commits_are_not_missed(rel, repo, deployed, actions, monkeypatch):
+    monkeypatch.setattr(rel, "resolve_commit", lambda: repo.docs)
+    rel.missed(deployed(repo.prompt), now=minutes_after(rel, repo.docs, 9999))
+    assert actions.outputs() == "result=current\n"
+
+
+def test_newer_change_does_not_restart_the_wait(rel, repo):
+    """Otherwise frequent merges would hide a release that keeps failing."""
+    first, _ = rel.oldest_unreleased(repo.first, repo.listed)
+    assert first == repo.prompt
+
+
+def test_unfinished_switch_is_missed(rel, repo, deployed):
+    target = deployed(repo.listed, tagged=False)
+    with pytest.raises(rel.ReleaseError, match="not fully released"):
+        rel.missed(target, now=minutes_after(rel, repo.listed, 90))
+
+
+def test_missing_live_image_is_reported(rel, repo, deployed):
+    """Dec 18-20 again: nothing to compare with must not pass."""
+    target = deployed(repo.listed)
+    rel.gcloud.__self__.images.clear()
+    with pytest.raises(rel.ReleaseError, match="missing from the registry"):
+        rel.missed(target)
+
+
+def test_missed_exits_with_an_error_and_changes_nothing(
+    rel, repo, deployed, monkeypatch
+):
+    cloud = deployed(repo.first) and rel.gcloud.__self__
+    monkeypatch.setenv("GCP_PROJECT", "proj")
+    monkeypatch.setattr(rel, "MISSED_AFTER_S", 0)
+    with pytest.raises(SystemExit) as stopped:
+        rel.main(["missed"])
+    assert stopped.value.code == 1
+    reads = ("run jobs describe", "artifacts docker images list")
+    assert all(call.startswith(reads) for call in cloud.calls)
+
+
 # --- inputs list -------------------------------------------------------------
 
 

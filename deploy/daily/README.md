@@ -24,10 +24,11 @@ Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler enabled.
 
 `release.py` releases the latest main on GitHub, whatever is checked out locally.
 `--commit` picks another commit on main. Run it from the repository root.
-`plan` and `verify` are read-only.
+`plan`, `verify` and `missed` are read-only.
 
 ```sh
 python3 deploy/daily/release.py plan      # would main be released, and why
+python3 deploy/daily/release.py missed    # fail if a daily change is overdue
 python3 deploy/daily/release.py release   # build, check, switch, verify
 python3 deploy/daily/release.py verify    # is the live job healthy
 ```
@@ -77,6 +78,7 @@ check that `Tests` passed on it.
 
 **Deferred releases are not retried.** A merge between 07:00 and 08:59 Eastern shows
 a warning on the run. Run `release` after 09:00, or let the next merge pick it up.
+The check below fails that evening if neither happened.
 
 **Avoid cancelling a run that is switching images.** GitHub kills it after 10
 seconds, before a rollback can finish. The run then waits a minute and reports what
@@ -105,6 +107,47 @@ stored. Only this workflow on main is accepted.
 any image on that job, and that image can read the daily config and send email. So
 whoever can push to main can too. Never let it act as the default compute account,
 which can edit the whole project.
+
+## Missed releases
+
+The [missed-release check](../../.github/workflows/check-daily-release.yml) runs every
+evening, before the next email. It fails if a daily change reached main over 90
+minutes ago and isn't fully live, whatever the cause: a deferred or failed release,
+failed tests, `DAILY_RELEASES` being off, or a deliberate rollback. It never releases
+anything. GitHub notifies whoever last edited its schedule, if their notification
+settings allow it.
+
+When it fails, look at the release runs first. If nothing is wrong there, run
+`gh workflow run release-daily.yml -f command=release` outside the send window. After
+a deliberate rollback, it keeps failing until the bad commit is reverted on main.
+
+It has its own workflow, account and login pool, so it still works if the release
+workflow is broken or disabled, and it can't change anything. GitHub turns off
+schedules in public repositories after 60 days without activity.
+
+To set up access, run `bash deploy/daily/checker-access.sh` as the project owner once
+the workflow is on main. Wait a few minutes, then run
+`gh workflow run check-daily-release.yml`. It uses the same two GitHub secrets.
+
+## Rehearse a release and its failures
+
+`rehearse.py` runs the real release code in Google Cloud on a separate
+`mise-daily-rehearsal` job. Run it after changing `release.py`, outside the send
+window, as the project owner. The releaser account can't create jobs.
+
+```sh
+python3 deploy/daily/rehearse.py run       # every demo, then clean up
+python3 deploy/daily/rehearse.py cleanup   # after a run that stopped partway
+```
+
+It shows a missed release, a failed candidate check, a mismatch and a cancellation
+that both roll back, and a successful release. It moves between the live image and
+`production-previous`, so it builds nothing and needs both to exist. At the end it
+confirms that `mise-daily` and its tags are as they were.
+
+The rehearsal job is in send mode with the real config, because `release.py` requires
+both. It can't send: nothing runs it, and without `DAILY_MARKERS_BUCKET` it crashes
+before making an outfit. **Never add that variable to it.**
 
 ## Change the config or set up the job
 
