@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from services import calendar
 from services.http_errors import UpstreamHTTPError
 
 
@@ -127,13 +128,14 @@ def test_publish_only_daily_settings(monkeypatch, calendar):
 def services(job, monkeypatch):
     """Every service check() contacts, all working and none of them real."""
     from db import supabase
-    from services import calendar, claude, weather
+    from services import claude, weather
 
     monkeypatch.setenv("CALENDAR_ICS_URL", "https://example.org/secret-feed")
     monkeypatch.setenv("GMAIL_SENDER", "sender")
     monkeypatch.setenv("GMAIL_APP_PASSWORD", "password")
     monkeypatch.setattr(job, "check_email", Mock())
     fakes = SimpleNamespace(
+        real_calendar=calendar.todays_events,
         calendar=Mock(return_value=[]),
         supabase=MagicMock(),
         weather=Mock(),
@@ -151,23 +153,45 @@ def services(job, monkeypatch):
 DAILY = SimpleNamespace(TZ=ZoneInfo("America/New_York"))
 
 
-def test_calendar_failure_only_warns_with_the_status(job, services, capsys):
-    services.calendar.side_effect = UpstreamHTTPError(
-        "Calendar request failed: HTTPStatusError (status=503)"
-    )
+def calendar_response(monkeypatch, services, answer):
+    """Use the real calendar code with a faked HTTP response."""
+    monkeypatch.setattr(calendar, "todays_events", services.real_calendar)
+
+    def get(url, **_):
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(calendar.httpx, "get", get)
+
+
+@pytest.mark.parametrize("answer", [503, 429, httpx.ConnectError("secret-feed")])
+def test_brief_calendar_outage_only_warns(job, services, monkeypatch, capsys, answer):
+    calendar_response(monkeypatch, services, answer)
     job.check(DAILY)
     out = capsys.readouterr().out
-    assert "WARNING: Calendar request failed: HTTPStatusError (status=503)" in out
-    assert "Calendar OK" not in out
+    status = answer if isinstance(answer, int) else None
+    assert "WARNING: Calendar request failed" in out
+    assert f"(status={status})" in out
+    assert "Calendar OK" not in out and "secret-feed" not in out
     services.gmail.assert_called_once()  # the later checks still run
 
 
-def test_calendar_parse_error_does_not_print_the_feed(job, services, capsys):
-    services.calendar.side_effect = ValueError("Dentist at 9, https://example.org")
-    job.check(DAILY)
-    out = capsys.readouterr().out
-    assert "WARNING: ValueError" in out
-    assert "Dentist" not in out and "example.org" not in out
+@pytest.mark.parametrize("status", [401, 404])
+def test_broken_calendar_link_blocks_a_release(
+    job, services, monkeypatch, capsys, status
+):
+    calendar_response(monkeypatch, services, status)
+    with pytest.raises(UpstreamHTTPError):
+        job.check(DAILY)
+    assert f"(status={status})" in capsys.readouterr().out
+
+
+def test_calendar_parsing_bug_blocks_a_release(job, services):
+    """Otherwise a bad upgrade would quietly turn calendar modes off."""
+    services.calendar.side_effect = TypeError("bad parse")
+    with pytest.raises(TypeError):
+        job.check(DAILY)
 
 
 @pytest.mark.parametrize("broken", ["supabase", "weather", "claude", "gmail"])

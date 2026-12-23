@@ -72,17 +72,19 @@ def check_email(daily):
 
 
 def check_calendar(url, tz):
-    """Only warn on failure: the email falls back to all outfit modes."""
+    """Let a brief outage pass, since the email falls back to all outfit modes."""
     from services.calendar import todays_events
     from services.http_errors import UpstreamHTTPError
 
     try:
         todays_events(url, tz)
-    except Exception as error:
-        # Other errors could quote the feed, so print only their type.
-        safe = isinstance(error, UpstreamHTTPError)
-        detail = str(error) if safe else type(error).__name__
-        print(f"WARNING: {detail}. The email would use all outfit modes")
+    except UpstreamHTTPError as error:
+        print(f"WARNING: {error}")
+        # Any 4xx but "too many requests" means a wrong or reset link, which would
+        # turn calendar modes off for good. Parsing errors block a release too.
+        if error.status and 400 <= error.status < 500 and error.status != 429:
+            raise
+        print("Carrying on: the email would use all outfit modes")
     else:
         print("Calendar OK")
 

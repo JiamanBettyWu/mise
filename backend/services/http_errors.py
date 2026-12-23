@@ -11,6 +11,10 @@ import httpx
 class UpstreamHTTPError(RuntimeError):
     """An HTTP failure whose message contains no request URL."""
 
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status  # None if there was no response at all.
+
 
 def describe_http_error(exc: httpx.HTTPError) -> str:
     """Return useful diagnostics without stringifying ``exc`` or its request."""
@@ -22,4 +26,7 @@ def describe_http_error(exc: httpx.HTTPError) -> str:
 def sanitized_http_error(provider: str, exc: httpx.HTTPError) -> UpstreamHTTPError:
     """Replace a URL-bearing httpx exception before it reaches outer logging."""
 
-    return UpstreamHTTPError(f"{provider} request failed: {describe_http_error(exc)}")
+    return UpstreamHTTPError(
+        f"{provider} request failed: {describe_http_error(exc)}",
+        status=getattr(getattr(exc, "response", None), "status_code", None),
+    )
