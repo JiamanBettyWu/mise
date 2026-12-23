@@ -43,4 +43,4 @@ g iam service-accounts add-iam-policy-binding "$checker" \
   --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/$number/locations/global/workloadIdentityPools/$pool/attribute.repository_id/$repo_id" >/dev/null
 
-echo "Done. Wait a few minutes, then: gh workflow run check-daily-release.yml"
+echo "Done. Wait a few minutes. Once the workflow is on main: gh workflow run check-daily-release.yml"

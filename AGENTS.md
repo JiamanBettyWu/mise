@@ -86,7 +86,7 @@ Read the relevant service and guide before changing a flow.
   With the repository variable `DAILY_RELEASES` set to `on`, the
   [release workflow](.github/workflows/release-daily.yml) releases daily changes
   after CI passes on main. Otherwise run `deploy/daily/release.py release`.
-  `check-daily-release.yml` fails in the evening if a release was missed.
+  `check-daily-release.yml` runs twice a day and fails if a release was missed.
   Keep the GitHub daily workflow (`daily-outfit.yml`) disabled for rollback.
   Read daily logs with `gcloud run jobs logs read mise-daily --region=us-east1`.
   Weekly inference and photo cleanup run on GitHub Actions

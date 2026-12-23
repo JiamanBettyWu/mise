@@ -4,10 +4,11 @@ name: Check for a missed daily release
 # disabling that workflow can't hide a missed release. Read-only.
 # Setup and what to do when this fails: deploy/daily/README.md
 on:
-  # Evening in New York all year, so a release deferred in the morning is caught
-  # before the next 07:30 email.
+  # Evening and before dawn in New York all year. The first catches a release
+  # deferred that morning, the second a late merge, both before the 07:30 email.
   schedule:
     - cron: "17 23 * * *"
+    - cron: "47 9 * * *"
   workflow_dispatch:
 
 permissions: {}

@@ -111,7 +111,7 @@ which can edit the whole project.
 ## Missed releases
 
 The [missed-release check](../../.github/workflows/check-daily-release.yml) runs every
-evening, before the next email. It fails if a daily change reached main over 90
+evening (23:17 UTC) and before dawn (09:47 UTC), ahead of the next email. It fails if a daily change reached main over 90
 minutes ago and isn't fully live, whatever the cause: a deferred or failed release,
 failed tests, `DAILY_RELEASES` being off, or a deliberate rollback. It never releases
 anything. GitHub notifies whoever last edited its schedule, if their notification
@@ -125,9 +125,10 @@ It has its own workflow, account and login pool, so it still works if the releas
 workflow is broken or disabled, and it can't change anything. GitHub turns off
 schedules in public repositories after 60 days without activity.
 
-To set up access, run `bash deploy/daily/checker-access.sh` as the project owner once
-the workflow is on main. Wait a few minutes, then run
-`gh workflow run check-daily-release.yml`. It uses the same two GitHub secrets.
+To set up access, run `bash deploy/daily/checker-access.sh` as the project owner before
+the workflow reaches main, or its first scheduled run fails at login. Once it is on
+main, run `gh workflow run check-daily-release.yml`. It uses the same two GitHub
+secrets.
 
 ## Rehearse a release and its failures
 
@@ -147,7 +148,7 @@ confirms that `mise-daily` and its tags are as they were.
 
 The rehearsal job is in send mode with the real config, because `release.py` requires
 both. It can't send: nothing runs it, and without `DAILY_MARKERS_BUCKET` it crashes
-before making an outfit. **Never add that variable to it.**
+before making an outfit. **Never add that variable to it or to the shared config.**
 
 ## Change the config or set up the job
 

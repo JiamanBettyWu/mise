@@ -40,7 +40,9 @@ class SharedCloud(FakeCloud):
         if verb == "run jobs deploy":
             flags = dict(a[2:].split("=", 1) for a in args if "=" in a)
             spec = copy.deepcopy(self.spec)
-            spec["containers"][0].pop("env")
+            # Worst case: without the flag, the job keeps a marker bucket.
+            if "--clear-env-vars" in args or args[3].endswith("-candidate"):
+                spec["containers"][0].pop("env")
             spec["containers"][0]["image"] = flags["image"]
             spec["containers"][0]["args"] = [flags["args"]]
             self.jobs[args[3]] = spec

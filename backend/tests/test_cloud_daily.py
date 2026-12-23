@@ -138,3 +138,10 @@ def test_job_without_a_marker_bucket_cannot_send(job, monkeypatch, mode):
     with pytest.raises(KeyError, match="DAILY_MARKERS_BUCKET"):
         job.main()
     daily.main.assert_not_called()
+
+
+def test_published_config_never_names_the_marker_bucket(monkeypatch):
+    """The job loads the config as environment variables, so it could add one."""
+    path = Path(__file__).resolve().parents[2] / "deploy/daily"
+    monkeypatch.syspath_prepend(str(path))
+    assert "DAILY_MARKERS_BUCKET" not in importlib.import_module("config").KEYS
