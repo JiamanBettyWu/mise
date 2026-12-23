@@ -183,3 +183,12 @@ I now wait a few minutes and rerun before changing any permissions.
 ### 2026-12 — `gcloud run jobs executions list` doesn't show the newest runs first
 `--limit=3` showed me three failed runs from Dec 18-20 and left out that morning's successful one, so a healthy job looked broken.
 I now add `--sort-by=~metadata.creationTimestamp` before trusting a short list.
+
+### 2026-12 — An error without its status code sent me after the wrong cause
+The calendar check logged only `UpstreamHTTPError`. I guessed a rate limit, dropped the idea after eight good requests, then saw it really was a 429 once the log showed the status. Google's private calendar feed sometimes refuses Cloud Run even when it works from my Mac.
+
+### 2026-12 — A release check shouldn't be stricter than the job it protects
+The morning email survives a calendar outage, but the same outage blocked a release. My first two fixes let broken links through because I listed what should block. I now list the few errors that may pass, and everything else blocks.
+
+### 2026-12 — A Google login pool can trust the whole repo, not just one workflow
+`mise-releaser` accepts any login from this repo in the `github` pool, and only the provider's rule limits that to `release-daily.yml`. If another workflow ever needs Google access, I'll give it its own pool, or it could change production too.

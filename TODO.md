@@ -14,14 +14,15 @@ source of truth for tracked work; this file is the forward-looking scratchpad.
 
 ## Current state
 
-**Shipped 2026-12-22**
+**Shipped 2026-12-23**
 
-- [#181](https://github.com/JiamanBettyWu/mise/issues/181) → [PR #186](https://github.com/JiamanBettyWu/mise/pull/186) wraps outfit photos into rows in the daily email. GitHub released it to the live job as `23c4774`, the first release run entirely from there.
-- [#181](https://github.com/JiamanBettyWu/mise/issues/181) (setup, no PR): GitHub can now log in to Google Cloud. Automatic releases are still off until `DAILY_RELEASES` is `on`.
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) → [PR #188](https://github.com/JiamanBettyWu/mise/pull/188) stops a brief calendar outage from blocking a release. Merging it was the first fully automatic release (`8660cf5`).
+- [#181](https://github.com/JiamanBettyWu/mise/issues/181) → [PR #187](https://github.com/JiamanBettyWu/mise/pull/187) rehearses failed releases. Rollback now works on real Google Cloud. A deferred release fails its run. #181 is closed.
 
 **Open manual follow-ups**
 
-- Check that the Dec 23 07:30 email arrives and the photos look right in Gmail on a phone. Outfits with three items or fewer look almost the same as before. If it is wrong, see [Recovery](deploy/daily/README.md#recovery).
+- Check the Dec 24 07:30 email, the first from `8660cf5`. More outfit modes than the calendar calls for probably means a calendar 429 ([#189](https://github.com/JiamanBettyWu/mise/issues/189)). If it is missing, see [Recovery](deploy/daily/README.md#recovery).
+- In GitHub notification settings, check that Actions notifications are on. Failed and deferred releases are only reported there.
 - Click a refinement link (#144) and check the landing page and history row (see below).
 - After one week, check Cloud costs excluding trial credits. Review billing before the March 17 trial expiry.
 - Watch the first Render Anthropic call after #176 for a TLS error specific to Anthropic. The SDK now uses the OS trust store.
@@ -36,17 +37,14 @@ See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for enviro
 ## Needs attention
 
 - **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
-- **Journal link** — the Issues link in the `SESSIONS.md` header still points to `wardrobe-ai`. Confirm switching it to `mise`.
-- **Rollback is unproven on real Google Cloud.** Both releases so far succeeded, so it never ran. PR 3 rehearses it.
-- **Pushing to main can now change the daily email**, through the release workflow. Two-factor login is on for the GitHub account.
+- **Merging to main now changes the daily email by itself.** Avoid 07:00 to 08:59 Eastern: a deferred release isn't retried. Nothing reports a release that never started, so run `release.py plan` if unsure.
 - **`CLAUDE_CODE_OAUTH_TOKEN`** was deleted from GitHub, but the token itself may still work. Revoke it in the Claude account settings if nothing else uses it.
 - **Old stash** — `stash@{0}` (`autostash`, Dec 16, from `fix/daily-email-cloud-run`) changes `AGENTS.md`, `LEARNINGS.md` and `docs/daily-email.md`. Check whether it is still needed, then drop it.
-- **`SESSIONS.md` is over 500 lines.** Archive older entries to `sessions/` at the next handoff.
 
 ## Next time I sit down, pick one
 
-1. **Turn on automatic releases for #181.** After a good Dec 23 email, run `gh variable set DAILY_RELEASES --body on` and watch the first automatic run.
-   Then PR 3: missed-release detector and failure demos on a rehearsal job, never on `mise-daily`.
+1. **Retry the calendar feed ([#189](https://github.com/JiamanBettyWu/mise/issues/189)).** Google sometimes answers Cloud Run with 429, and the email then ignores the calendar.
+   It also keeps event text out of the logs. Merging it starts an automatic release.
 2. **Check a refinement (#144/#145/#154).** Confirm the revised outfit appears, `item_ids` changed, the verdict cleared and `config.refined` is true.
    Look for `outfit_refine_route` and `outfit_refine` in `llm_usage`. Check web turn 2+ for cache reads.
 3. **Re-run the overdue diversity report** using the [README command](README.md#diagnostics--evals-run-from-the-repo-root).
