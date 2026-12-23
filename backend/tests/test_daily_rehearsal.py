@@ -85,7 +85,6 @@ def reh(rel, monkeypatch):
     monkeypatch.setattr(
         rel, "skip_reason", lambda old, new: "already deployed" if old == new else None
     )
-    monkeypatch.setattr(rel, "oldest_unreleased", lambda old, new: (new, 0))
     return module
 
 
@@ -105,7 +104,7 @@ def test_every_demo_passes_and_production_is_untouched(reh, shared, target, caps
     jobs, images = copy.deepcopy((shared.jobs, shared.images))
     reh.rehearse(shared.target, target)
     out = capsys.readouterr().out
-    assert out.count("PASS ") == 5
+    assert out.count("PASS ") == 4
     assert "Production is exactly as it was" in out
     assert (shared.jobs, shared.images) == (jobs, images)
     assert LIVE not in shared.changed

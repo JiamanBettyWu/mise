@@ -2,7 +2,6 @@
 
     python deploy/daily/release.py plan      # what would happen, read-only
     python deploy/daily/release.py verify    # is the live job healthy, read-only
-    python deploy/daily/release.py missed    # fail if a change is overdue, read-only
     python deploy/daily/release.py release   # do it
     python deploy/daily/release.py build     # only build, for setting up the job
 
@@ -34,8 +33,6 @@ SECRET = "mise-daily-config"
 TRIGGER = "mise-daily"  # Rehearsals check this one too, so they need no trigger.
 SCHEDULE = ("30 7 * * *", "America/New_York")
 BUILD_TIMEOUT_S = 15 * 60
-# Tests, then a release that may run for its full 60 minutes or wait in the queue.
-MISSED_AFTER_S = 90 * 60
 CONSOLE = "https://console.cloud.google.com"
 
 
@@ -134,11 +131,6 @@ def inputs(sha):
     return shown.stdout.split()
 
 
-def daily_paths(sha):
-    """What counts as a daily change. The list itself does: it sets what is packaged."""
-    return (INPUTS, *inputs(sha))
-
-
 def is_ancestor(older, newer):
     result = git("merge-base", "--is-ancestor", older, newer, ok=(0, 1))
     return result.returncode == 0
@@ -173,19 +165,10 @@ def skip_reason(deployed, sha):
             f"{sha[:7]} lacks changes in the deployed {deployed[:7]}. Release the "
             "latest main instead. Nothing was changed."
         )
-    diff = git("diff", "--quiet", deployed, sha, "--", *daily_paths(sha), ok=(0, 1))
+    # The list itself counts: adding a file to it changes what gets packaged.
+    paths = (INPUTS, *inputs(sha))
+    diff = git("diff", "--quiet", deployed, sha, "--", *paths, ok=(0, 1))
     return None if diff.returncode else f"no daily inputs changed since {deployed[:7]}"
-
-
-def oldest_unreleased(deployed, sha):
-    """The first daily change on main after `deployed`: its SHA and commit time."""
-    # First parents only, so a merged branch counts from when it reached main.
-    log = ("log", "--first-parent", "--format=%H %ct")
-    found = git(*log, f"{deployed}..{sha}", "--", *daily_paths(sha)).stdout
-    # Empty when `sha` is itself deployed and only its switch is unfinished.
-    found = found or git(*log, "-1", sha).stdout
-    commit, committed = found.splitlines()[-1].split()
-    return commit, int(committed)
 
 
 # --- Google Cloud ------------------------------------------------------------
@@ -629,32 +612,6 @@ def plan(target, ref=None):
     print(f"Would skip {sha[:7]}: {reason}" if reason else f"Would release {sha[:7]}")
 
 
-def missed(target, now=None):
-    """Fail if main has a daily change that should be live by now, whatever the cause."""
-    main_sha = resolve_commit()
-    images = registry(target)
-    live = live_digest(describe_job(target), images)
-    deployed = commit_for(images, live)
-    if deployed is None:
-        raise ReleaseError(
-            f"Can't tell which commit {target.job} runs. Its image is missing from "
-            "the registry or has no commit tag."
-        )
-    sha, reason = next_step(target, main_sha, live, images)
-    if reason:
-        report(f"Nothing missed. Main is {main_sha[:7]}: {reason}", "current")
-        return
-    first, committed = oldest_unreleased(deployed, sha)
-    minutes = int((now or datetime.now().timestamp()) - committed) // 60
-    if minutes * 60 < MISSED_AFTER_S:
-        report(f"{first[:7]} is {minutes} min old, may still be releasing", "pending")
-        return
-    raise ReleaseError(
-        f"Missed release: {first[:7]} reached main {minutes / 60:.1f} hours ago and "
-        f"is not fully released. {target.job} runs {deployed[:7]}."
-    )
-
-
 def verify(target):
     """Health of the live job as it is, whichever commit it runs."""
     spec, images = describe_job(target), registry(target)
@@ -672,8 +629,7 @@ def verify(target):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    commands = ["plan", "verify", "missed", "release", "build"]
-    parser.add_argument("command", choices=commands)
+    parser.add_argument("command", choices=["plan", "verify", "release", "build"])
     parser.add_argument("--commit", help="commit on main, by default its latest")
     parser.add_argument(
         "--force", action="store_true", help="release even if older or unchanged"
@@ -686,8 +642,6 @@ def main(argv=None):
         raise SystemExit("Set GCP_PROJECT to the deployment project ID")
     if (args.job == Target.job) != (args.tag == Target.tag):
         raise SystemExit("A rehearsal needs both its own --job and its own --tag")
-    if args.command == "missed" and args.commit:
-        raise SystemExit("missed always compares with the latest main")
     target = Target(project, args.job, args.tag)
     try:
         if args.command == "release":
@@ -696,8 +650,6 @@ def main(argv=None):
             build_only(target, args.commit)
         elif args.command == "plan":
             plan(target, args.commit)
-        elif args.command == "missed":
-            missed(target)
         else:
             verify(target)
     except ReleaseError as error:

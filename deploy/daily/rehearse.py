@@ -143,9 +143,6 @@ def run_demos(target, old, new):
     def passed(name, detail):
         print(f"\nPASS {name}\n     {detail}\n", flush=True)
 
-    detail = expect_failure(lambda: release.missed(target), "Missed release")
-    passed("missed release is detected", detail)
-
     with candidate_fails():
         detail = expect_failure(attempt_release, "Candidate check failed", "unchanged")
     expect_on(target, old, settings)
@@ -164,8 +161,7 @@ def run_demos(target, old, new):
     if (result := attempt_release()) != "released":
         raise RehearsalError(f"The final release was {result}")
     expect_on(target, new, settings)
-    release.missed(target)
-    passed("release succeeds and nothing is missed", f"{target.job} runs {digest}")
+    passed("release succeeds", f"{target.job} runs {digest}")
 
 
 def clean_up(target):
