@@ -43,6 +43,7 @@ A release goes through these steps:
 3. Run check mode in a separate `mise-daily-candidate` job, using the config
    version the live job uses. It has no marker bucket, so it cannot claim a date.
    Confirm that the check ran this image and not one from an overlapping release.
+   A calendar failure only logs a warning, because the email falls back to all modes.
 4. Tag the old image `production-previous`, then change only the image on
    `mise-daily`. The job stays in send mode.
 5. Verify the digest, commit, `production` tag, job settings and schedule.

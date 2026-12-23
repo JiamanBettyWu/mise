@@ -5,11 +5,13 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+
+from services.http_errors import UpstreamHTTPError
 
 
 @pytest.fixture
@@ -119,3 +121,57 @@ def test_publish_only_daily_settings(monkeypatch, calendar):
     with pytest.raises(SystemExit, match="FEEDBACK_SECRET"):
         config["main"]()
     publish.assert_called_once()
+
+
+@pytest.fixture
+def services(job, monkeypatch):
+    """Every service check() contacts, all working and none of them real."""
+    from db import supabase
+    from services import calendar, claude, weather
+
+    monkeypatch.setenv("CALENDAR_ICS_URL", "https://example.org/secret-feed")
+    monkeypatch.setenv("GMAIL_SENDER", "sender")
+    monkeypatch.setenv("GMAIL_APP_PASSWORD", "password")
+    monkeypatch.setattr(job, "check_email", Mock())
+    fakes = SimpleNamespace(
+        calendar=Mock(return_value=[]),
+        supabase=MagicMock(),
+        weather=Mock(),
+        claude=MagicMock(),
+        gmail=MagicMock(),
+    )
+    monkeypatch.setattr(calendar, "todays_events", fakes.calendar)
+    monkeypatch.setattr(supabase, "client", fakes.supabase)
+    monkeypatch.setattr(weather, "get_today", fakes.weather)
+    monkeypatch.setattr(claude, "client", fakes.claude)
+    monkeypatch.setattr(job.smtplib, "SMTP", fakes.gmail)
+    return fakes
+
+
+DAILY = SimpleNamespace(TZ=ZoneInfo("America/New_York"))
+
+
+def test_calendar_failure_only_warns_with_the_status(job, services, capsys):
+    services.calendar.side_effect = UpstreamHTTPError(
+        "Calendar request failed: HTTPStatusError (status=503)"
+    )
+    job.check(DAILY)
+    out = capsys.readouterr().out
+    assert "WARNING: Calendar request failed: HTTPStatusError (status=503)" in out
+    assert "Calendar OK" not in out
+    services.gmail.assert_called_once()  # the later checks still run
+
+
+def test_calendar_parse_error_does_not_print_the_feed(job, services, capsys):
+    services.calendar.side_effect = ValueError("Dentist at 9, https://example.org")
+    job.check(DAILY)
+    out = capsys.readouterr().out
+    assert "WARNING: ValueError" in out
+    assert "Dentist" not in out and "example.org" not in out
+
+
+@pytest.mark.parametrize("broken", ["supabase", "weather", "claude", "gmail"])
+def test_other_failures_still_block_a_release(job, services, broken):
+    getattr(services, broken).side_effect = RuntimeError("down")
+    with pytest.raises(RuntimeError, match="down"):
+        job.check(DAILY)

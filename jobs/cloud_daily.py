@@ -71,10 +71,25 @@ def check_email(daily):
     print("Email preview OK: two feedback links and four refinement links")
 
 
+def check_calendar(url, tz):
+    """Only warn on failure: the email falls back to all outfit modes."""
+    from services.calendar import todays_events
+    from services.http_errors import UpstreamHTTPError
+
+    try:
+        todays_events(url, tz)
+    except Exception as error:
+        # Other errors could quote the feed, so print only their type.
+        safe = isinstance(error, UpstreamHTTPError)
+        detail = str(error) if safe else type(error).__name__
+        print(f"WARNING: {detail}. The email would use all outfit modes")
+    else:
+        print("Calendar OK")
+
+
 def check(daily):
     check_email(daily)
     from db.supabase import client
-    from services.calendar import todays_events
     from services.claude import client as claude
     from services.weather import get_today
 
@@ -85,8 +100,7 @@ def check(daily):
     claude().models.list(limit=1)
     print("Anthropic authentication OK")
     if os.getenv("CALENDAR_ICS_URL"):
-        todays_events(os.environ["CALENDAR_ICS_URL"], daily.TZ)
-        print("Calendar OK")
+        check_calendar(os.environ["CALENDAR_ICS_URL"], daily.TZ)
     else:
         print("Calendar disabled")
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
