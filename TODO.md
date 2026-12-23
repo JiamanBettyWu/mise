@@ -39,7 +39,6 @@ See [SESSIONS.md](SESSIONS.md) for details and [AGENTS.md](AGENTS.md) for enviro
 - **CI upkeep** — [Dec 20 run](https://github.com/JiamanBettyWu/mise/actions/runs/50691284751) warned that `actions/checkout@v4` and `astral-sh/setup-uv@v5` target Node 20. Review upgrades. 350 passed, one opt-in live test skipped.
 - **Merging to main now changes the daily email by itself.** Avoid 07:00 to 08:59 Eastern: a deferred release isn't retried. Nothing reports a release that never started, so run `release.py plan` if unsure.
 - **`CLAUDE_CODE_OAUTH_TOKEN`** was deleted from GitHub, but the token itself may still work. Revoke it in the Claude account settings if nothing else uses it.
-- **Old stash** — `stash@{0}` (`autostash`, Dec 16, from `fix/daily-email-cloud-run`) changes `AGENTS.md`, `LEARNINGS.md` and `docs/daily-email.md`. Check whether it is still needed, then drop it.
 
 ## Next time I sit down, pick one
 
