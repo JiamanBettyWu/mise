@@ -14,7 +14,6 @@ has no marker bucket, so jobs/cloud_daily.py would crash before making an outfit
 import argparse
 import os
 import signal
-import sys
 from contextlib import contextmanager
 from unittest import mock
 
@@ -50,10 +49,13 @@ def set_up(live, target):
     new = release.live_digest(spec, images)
     old = release.digest_for(images, live.previous_tag)
     old_sha, new_sha = (release.commit_for(images, digest) for digest in (old, new))
-    if not (old_sha and new_sha) or release.skip_reason(old_sha, new_sha):
-        raise RehearsalError(
-            "Needs a live and a previous image with different daily inputs"
-        )
+    unusable = "Needs a live and a previous image with different daily inputs"
+    if not (old_sha and new_sha):
+        raise RehearsalError(unusable)
+    # Fetches first: GitHub may have released a commit this clone doesn't have.
+    release.resolve_commit(new_sha)
+    if release.skip_reason(old_sha, new_sha):
+        raise RehearsalError(unusable)
     release.gcloud(
         target,
         *("run", "jobs", "deploy", target.job, f"--region={release.REGION}"),
@@ -182,20 +184,31 @@ def clean_up(target):
     print("Deleted the rehearsal jobs and tags")
 
 
+def check_production(live, before):
+    if production(live) != before:
+        raise RehearsalError(
+            f"PRODUCTION CHANGED. Unless a real release ran meanwhile, the rehearsal "
+            f"did it. {release.production_state(live)}"
+        )
+    print("Production is exactly as it was")
+
+
 def rehearse(live, target):
     if release.in_send_window():
         raise RehearsalError("Releases are deferred until 09:00 Eastern. Try then.")
     before = production(live)
+    problems = []
     try:
         old, new = set_up(live, target)
         run_demos(target, old, new)
         clean_up(target)
-    finally:
-        # Also after a failure, which leaves the rehearsal job to be looked at.
-        if production(live) != before:
-            print("WARNING: production changed during the rehearsal", file=sys.stderr)
-        else:
-            print("Production is exactly as it was")
+    except (Exception, KeyboardInterrupt) as error:
+        # Leaves the rehearsal job to be looked at.
+        problems.append(str(error) or type(error).__name__)
+    # Always compare, and report it next to a demo's failure, not instead of it.
+    problems += release.attempt(check_production, live, before)
+    if problems:
+        raise RehearsalError("\n".join(problems))
 
 
 def main(argv=None):

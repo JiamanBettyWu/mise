@@ -158,3 +158,50 @@ def test_no_rehearsal_in_the_send_window(rel, reh, shared, target, monkeypatch):
     with pytest.raises(reh.RehearsalError, match="09:00"):
         reh.rehearse(shared.target, target)
     assert not shared.changed
+
+
+def test_fetches_before_comparing_commits(rel, reh, shared, target, monkeypatch):
+    """GitHub may have released a commit that this clone has never fetched."""
+    fetched = []
+    monkeypatch.setattr(rel, "resolve_commit", lambda ref: fetched.append(ref) or ref)
+
+    def skip_reason(old, new):
+        assert new in fetched
+        return "already deployed" if old == new else None
+
+    monkeypatch.setattr(rel, "skip_reason", skip_reason)
+    reh.set_up(shared.target, target)
+    assert fetched == [NEW_SHA]
+
+
+def test_changed_production_fails_even_if_every_demo_passed(
+    reh, shared, target, monkeypatch, capsys
+):
+    real = reh.clean_up
+
+    def clean_up(target):
+        real(target)
+        shared.images[NEW].remove("production")
+
+    monkeypatch.setattr(reh, "clean_up", clean_up)
+    with pytest.raises(reh.RehearsalError, match="PRODUCTION CHANGED"):
+        reh.rehearse(shared.target, target)
+    assert capsys.readouterr().out.count("PASS ") == 4
+
+
+@pytest.mark.parametrize("stop", [RuntimeError("demo broke"), KeyboardInterrupt()])
+def test_demo_failure_survives_a_failed_comparison(
+    rel, reh, shared, target, monkeypatch, stop
+):
+    def demos(*_):
+        def offline(_):
+            raise rel.ReleaseError("network down")
+
+        monkeypatch.setattr(rel, "registry", offline)
+        raise stop
+
+    monkeypatch.setattr(reh, "run_demos", demos)
+    with pytest.raises(reh.RehearsalError) as error:
+        reh.rehearse(shared.target, target)
+    assert (str(stop) or "KeyboardInterrupt") in str(error.value)
+    assert "network down" in str(error.value)
